@@ -1,0 +1,84 @@
+"""CLI entry point for fastapi-freeze."""
+
+from __future__ import annotations
+
+import argparse
+import importlib
+import logging
+import sys
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(
+        prog="fastapi-freeze",
+        description="Pre-render a finite FastAPI+HTMX app into a static site.",
+    )
+    parser.add_argument(
+        "app",
+        help="Application to freeze in module:attribute format (e.g. myapp.main:app)",
+    )
+    parser.add_argument(
+        "-o",
+        "--output-dir",
+        default="dist",
+        help="Directory to write static files to (default: dist)",
+    )
+    parser.add_argument(
+        "--static-dir",
+        default=None,
+        help="Path to static assets (auto-detected if omitted)",
+    )
+    parser.add_argument(
+        "--max-files",
+        type=int,
+        default=100_000,
+        help="Maximum allowed files (default: 100000)",
+    )
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="Fail if any HTML route has infinite params",
+    )
+    parser.add_argument(
+        "-q",
+        "--quiet",
+        action="store_true",
+        help="Suppress progress output",
+    )
+    args = parser.parse_args(argv)
+
+    # Parse module:attribute
+    if ":" in args.app:
+        module_path, attr_name = args.app.rsplit(":", 1)
+    else:
+        module_path = args.app
+        attr_name = "app"
+
+    # Import the app
+    try:
+        module = importlib.import_module(module_path)
+    except ImportError as e:
+        print(f"Error: Could not import '{module_path}': {e}", file=sys.stderr)
+        sys.exit(1)
+
+    app = getattr(module, attr_name, None)
+    if app is None:
+        print(
+            f"Error: Module '{module_path}' has no attribute '{attr_name}'",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
+    if args.quiet:
+        logging.getLogger("fastapi_freeze").setLevel(logging.WARNING)
+
+    from fastapi_freeze._core import freeze
+
+    freeze(
+        app,
+        output_dir=args.output_dir,
+        static_dir=args.static_dir,
+        max_files=args.max_files,
+        strict=args.strict,
+        verbose=not args.quiet,
+    )
