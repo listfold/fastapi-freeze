@@ -5,16 +5,23 @@ from __future__ import annotations
 import itertools
 import logging
 import shutil
+from collections.abc import Callable, Iterable
 from pathlib import Path
 
 from fastapi import FastAPI
 from starlette.testclient import TestClient
 
-from fastapi_freeze._introspect import discover_html_routes
+from fastapi_freeze._introspect import discover_html_routes, resolve_generators
 from fastapi_freeze._rewriter import generate_rewriter_script
 from fastapi_freeze._validate import validate_finite
 
 logger = logging.getLogger("fastapi_freeze")
+
+
+def _is_full_page(html: str) -> bool:
+    """Detect whether a response is a full HTML page vs an HTMX fragment."""
+    lower = html[:500].lower()
+    return "<!doctype" in lower or "<html" in lower or "<body" in lower
 
 
 def freeze(
@@ -24,6 +31,7 @@ def freeze(
     max_files: int = 100_000,
     strict: bool = False,
     verbose: bool = True,
+    url_generators: dict[str, Callable[[], Iterable[dict[str, str]]]] | None = None,
 ) -> None:
     """Freeze a FastAPI+HTMX app into a static site.
 
@@ -34,6 +42,11 @@ def freeze(
         max_files: Maximum allowed files before refusing to build.
         strict: If True, fail on routes with infinite params.
         verbose: If True, log progress to the fastapi_freeze logger.
+        url_generators: Optional dict mapping route paths to generator functions.
+            Each generator yields dicts of query params (one dict per URL to freeze).
+            Generators run inside the TestClient context (after lifespan), so the
+            database and other startup resources are available. This is the
+            fastapi-freeze equivalent of Frozen-Flask's URL generators.
     """
     if verbose:
         handler = logging.StreamHandler()
@@ -46,35 +59,68 @@ def freeze(
         shutil.rmtree(out)
     out.mkdir(parents=True)
 
-    # Discover and validate
+    # Discover routes from OpenAPI (infinite params skipped)
     routes = discover_html_routes(app, strict=strict)
-    if not routes:
-        raise ValueError("No HTML GET routes found in the app.")
 
-    total_expected = validate_finite(routes, max_files=max_files)
-
-    # Generate rewriter script
-    rewriter = generate_rewriter_script(routes)
-
-    # Fetch all combinations
+    # Fetch all combinations — TestClient triggers lifespan (DB connects, etc.)
     files_written = 0
     with TestClient(app) as client:
+        # Resolve URL generators after lifespan — DB and other resources available.
+        # Same pattern as Frozen-Flask's @freezer.register_generator.
+        if url_generators:
+            gen_routes = resolve_generators(url_generators)
+            routes.extend(gen_routes)
+
+        if not routes:
+            raise ValueError("No HTML GET routes found in the app.")
+
+        total_expected = validate_finite(routes, max_files=max_files)
+        rewriter = generate_rewriter_script(routes)
         for route in routes:
             path = route["path"]
             params = route["params"]
 
-            if path == "/":
-                # Fetch index and inject rewriter script
-                resp = client.get("/")
+            # Routes with no params: fetch once, detect full page vs fragment
+            if not params:
+                resp = client.get(path)
                 resp.raise_for_status()
-                html = resp.text
-                html = html.replace("</body>", f"{rewriter}\n</body>")
-                (out / "index.html").write_text(html)
-                files_written += 1
-                logger.info("  /  -> index.html")
+
+                if _is_full_page(resp.text):
+                    # Full-page route: write to {path}/index.html for direct navigation
+                    html = resp.text.replace("</body>", f"{rewriter}\n</body>")
+                    if path == "/":
+                        (out / "index.html").write_text(html)
+                    else:
+                        page_dir = out / path.lstrip("/")
+                        page_dir.mkdir(parents=True, exist_ok=True)
+                        (page_dir / "index.html").write_text(html)
+                    files_written += 1
+                    logger.info("  %s  -> %s", path, "index.html" if path == "/" else f"{path.lstrip('/')}/index.html")
+                else:
+                    # Fragment route with no params
+                    segment = path.rsplit("/", 1)[-1] or path.strip("/").replace("/", "_")
+                    frag_dir = out / "_f" / segment
+                    frag_dir.mkdir(parents=True, exist_ok=True)
+                    (frag_dir / ".html").write_text(resp.text)
+                    files_written += 1
+                    logger.info("  %s  -> _f/%s/.html", path, segment)
                 continue
 
-            # Compute all parameter combinations
+            # Routes with params: check if full page, write index.html if so
+            resp = client.get(path, params={p["name"]: p["values"][0] for p in params})
+            if _is_full_page(resp.text):
+                # Full-page route with params: write default-params version
+                # as {path}/index.html for direct browser navigation
+                default_resp = client.get(path)
+                if default_resp.is_success:
+                    html = default_resp.text.replace("</body>", f"{rewriter}\n</body>")
+                    page_dir = out / path.lstrip("/")
+                    page_dir.mkdir(parents=True, exist_ok=True)
+                    (page_dir / "index.html").write_text(html)
+                    files_written += 1
+                    logger.info("  %s  -> %s/index.html", path, path.lstrip("/"))
+
+            # Write all param combinations to _f/
             segment = path.rsplit("/", 1)[-1]
             frag_dir = out / "_f" / segment
             frag_dir.mkdir(parents=True, exist_ok=True)
@@ -122,11 +168,12 @@ def freeze(
         static_count = sum(1 for f in dest.rglob("*") if f.is_file())
         logger.info("  static/  -> %d files", static_count)
 
-    # Completeness check
-    if files_written != total_expected:
+    # Completeness check — full-page routes with params produce an extra
+    # index.html beyond the _f/ fragments, so files_written >= total_expected.
+    if files_written < total_expected:
         raise RuntimeError(
             f"Completeness check failed: wrote {files_written} files, "
-            f"expected {total_expected}"
+            f"expected at least {total_expected}"
         )
 
     logger.info("\nDone: %d HTML files written to %s/", files_written, out)

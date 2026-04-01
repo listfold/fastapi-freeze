@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable, Iterable
 from typing import Any
 
 from fastapi import FastAPI
@@ -103,3 +104,40 @@ def _finite_values(schema: dict) -> list[str] | None:
             step = schema.get("multipleOf", 1)
             return [str(i) for i in range(lo, hi + 1, step)]
     return None
+
+
+def resolve_generators(
+    url_generators: dict[str, Callable[[], Iterable[dict[str, str]]]],
+) -> list[dict[str, Any]]:
+    """Call URL generator functions and convert to route dicts.
+
+    Each generator yields dicts of query params — one dict per URL to freeze.
+    Values are collected per param key and deduplicated to produce the same
+    route dict format that discover_html_routes() returns.
+
+    This is the fastapi-freeze equivalent of Frozen-Flask's URL generators.
+    Generators run at freeze time (inside the TestClient context), so the
+    database and other lifespan resources are available.
+    """
+    routes: list[dict[str, Any]] = []
+    for path, gen_func in url_generators.items():
+        items = list(gen_func())
+        if not items:
+            logger.warning("Generator for %s yielded no items, skipping", path)
+            continue
+        param_keys = list(items[0].keys())
+        param_values: dict[str, list[str]] = {k: [] for k in param_keys}
+        seen: dict[str, set[str]] = {k: set() for k in param_keys}
+        for item in items:
+            for k in param_keys:
+                v = str(item[k])
+                if v not in seen[k]:
+                    seen[k].add(v)
+                    param_values[k].append(v)
+        params = [
+            {"name": k, "values": param_values[k], "default": None}
+            for k in param_keys
+        ]
+        routes.append({"path": path, "params": params})
+        logger.info("  Generator: %s -> %d values", path, len(items))
+    return routes

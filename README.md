@@ -49,6 +49,46 @@ Routes with infinite parameters (e.g. `q: str`) are automatically skipped with a
 
 Any other type (`str`, `float`, unbounded `int`) is considered infinite.
 
+## URL generators (database-driven parameters)
+
+When your route parameters come from a database (e.g. product slugs, phone models), OpenAPI introspection can't discover the values — the route uses `str` and gets skipped as infinite. URL generators solve this:
+
+```python
+from fastapi_freeze import freeze
+
+# Generator runs at freeze time — DB is connected via lifespan
+def product_slugs():
+    slugs = db.execute("SELECT slug FROM products").fetchall()
+    for row in slugs:
+        yield {"slug": row[0]}
+
+freeze(app, output_dir="dist", url_generators={
+    "/product": product_slugs,
+})
+```
+
+Each generator is a callable returning an iterable of `dict[str, str]`. Each dict is one set of query params = one URL to freeze. Generators run inside the `TestClient` context (after lifespan), so the database and other startup resources are available.
+
+This is the fastapi-freeze equivalent of [Frozen-Flask's URL generators](https://frozen-flask.readthedocs.io/en/latest/#url-generators). The difference: Frozen-Flask requires explicit `@freezer.register_generator` registration. Here, generators are passed directly to `freeze()`.
+
+**Alternative: dynamic Enum.** If your data is available at import time (e.g. a CSV), you can build a dynamic `Enum` at module level instead. The Enum appears in the OpenAPI schema and fastapi-freeze enumerates it like any other Enum. URL generators are preferred when data requires lifespan initialization.
+
+```python
+import pandas as pd
+from enum import Enum
+
+# CSV is available at import time — no lifespan needed
+df = pd.read_csv("products.csv")
+ProductSlug = Enum("ProductSlug", {row["slug"]: row["slug"] for _, row in df.iterrows()}, type=str)
+
+@app.get("/product", response_class=HTMLResponse)
+def product(slug: ProductSlug = Query(...)):
+    ...
+
+# No url_generators needed — OpenAPI introspection discovers the Enum values
+freeze(app, output_dir="dist")
+```
+
 ## Partial freeze
 
 Apps with a mix of finite and infinite routes work out of the box. Finite routes are pre-rendered; infinite routes are skipped and served dynamically by your FastAPI server. The generated rewriter script only intercepts routes it knows about -- unknown routes pass through to the origin.
@@ -61,6 +101,42 @@ Frozen: 3 routes, 32 files
 Skipped (infinite params): 1 route
   /search        -> parameter 'q' has infinite type
 Completeness: 32/32 verified
+```
+
+## Local development
+
+### Preview the frozen site
+
+The generated `dist/` uses absolute paths (`/iphones`, not `./iphones`), so opening `index.html` directly in a browser won't work — links will resolve against `file:///`. Use a local HTTP server instead:
+
+```bash
+# with uv (no install needed)
+uv run python -m http.server 8080 -d dist
+
+# or with python directly
+python3 -m http.server 8080 -d dist
+```
+
+Then open [http://localhost:8080](http://localhost:8080).
+
+### Build + serve in one step
+
+Add a script to your `pyproject.toml`:
+
+```toml
+[project.scripts]
+serve-dist = "http.server:test"  # python -m http.server equivalent
+```
+
+Or add a recipe to your `justfile`:
+
+```just
+# Freeze and serve the static site locally
+freeze:
+    uv run fastapi-freeze myapp.main:app -o dist
+
+serve: freeze
+    uv run python -m http.server 8080 -d dist
 ```
 
 ## Deployment

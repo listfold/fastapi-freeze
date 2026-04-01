@@ -57,6 +57,26 @@ index.html (static shell — header, nav, controls, chart container)
 
 **Guideline:** Structure your app so that dynamic content lives in fragments (partial templates), not in the page shell. The shell loads once; fragments swap on interaction.
 
+### Full-page routes vs fragment routes
+
+fastapi-freeze distinguishes between two types of HTML routes:
+
+**Full-page routes** return complete HTML documents (`<!DOCTYPE html>`, `<html>`, `</body>`). These are navigated to directly via `<a href="/iphones">` or by typing a URL in the browser. They extend a base template that includes `<head>`, scripts, and the full page shell. Examples: `/`, `/iphones`, `/about`.
+
+**Fragment routes** return HTML partials — no `<html>` wrapper, just the content that HTMX swaps into the page. These are only reached via HTMX `hx-get` requests, never by direct navigation. Examples: `/iphones/viz/content`, `/iphones/viz/table`.
+
+```
+Full-page routes:                    Fragment routes:
+  /           → index.html             /iphones/viz/content → _f/content/*.html
+  /iphones    → iphones/index.html     /iphones/viz/table   → _f/table/*.html
+```
+
+**How fastapi-freeze handles this:** At freeze time, it checks each response body for `<!DOCTYPE` to determine the route type. Full-page routes are written as `{path}/index.html` (directly navigable on any static host) with the rewriter script injected. Fragment routes are written to `_f/` only, reached via the HTMX rewriter.
+
+**Full-page routes with query params** are possible but uncommon. When they exist, the default-params version is written as `{path}/index.html` for direct navigation, and all param combinations are written to `_f/` for HTMX rewriting — same as fragments.
+
+**Why it matters:** If full-page routes only lived in `_f/`, users couldn't navigate to them directly — clicking `<a href="/iphones">` would 404 on a static host. The `index.html` fallback ensures every full-page route is a valid URL.
+
 ### 2. Embedded data in HTML
 
 Data needed by client-side JavaScript is **embedded in the HTML fragment**, not fetched from a separate API endpoint.
@@ -116,6 +136,27 @@ def viz_content(
 This gives 2 x 2 x 2 x 2 = 16 combinations. All 16 are pre-rendered at build time.
 
 **Guideline:** Use `Literal`, `Enum`, `bool`, or bounded `int` for every query parameter on routes you want to freeze. If a route has an infinite parameter (like a search box), fastapi-freeze will skip it automatically and log a warning — the route stays dynamic while finite routes are frozen.
+
+#### Database-driven types (URL generators)
+
+When valid parameter values come from a database (e.g. product slugs), OpenAPI introspection can't discover them — the route uses `str` and gets skipped. URL generators solve this by providing the finite value set at freeze time:
+
+```python
+def product_slugs():
+    """Called at freeze time — DB is connected via lifespan."""
+    for row in db.execute("SELECT slug FROM products").fetchall():
+        yield {"slug": row[0]}
+
+freeze(app, output_dir="dist", url_generators={
+    "/product": product_slugs,
+})
+```
+
+Generators run inside the `TestClient` context (after lifespan triggers), so the database is available. This is the same pattern as [Frozen-Flask's URL generators](https://frozen-flask.readthedocs.io/en/latest/#url-generators) — generator functions run at freeze time and yield param dicts.
+
+**Alternative: dynamic Enum.** If data is available at import time (CSV, SQLite), build a dynamic `Enum` at module level. It appears in the OpenAPI schema and fastapi-freeze enumerates it automatically. URL generators are preferred when data requires lifespan initialization.
+
+**How pareto uses it:** Individual phone rows are served by `GET /iphones/viz/row?phone=<slug>`. A URL generator queries the database at freeze time and yields one dict per phone. This produces ~75 freezeable HTML files, each a single `<tr>` fragment.
 
 ### 4. Stateless, side-effect-free GET routes
 
