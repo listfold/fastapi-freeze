@@ -163,6 +163,10 @@ location @app {
 }
 ```
 
+## Examples
+
+- [Pareto Party](examples/paretoparty.md): a site with two product lines, written as 618 static HTML files.
+
 ## Guide
 
 For a deeper dive into architecture patterns, pre-flight checklists, and anti-patterns, read the **[Freezable App Guide](GUIDE.md)** — based on the patterns behind [paretoparty](https://github.com/listfold/paretoparty), a fully static 3D interactive visualization built with fastapi-freeze.
