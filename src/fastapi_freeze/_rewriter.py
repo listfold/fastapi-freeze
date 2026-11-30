@@ -5,13 +5,18 @@ from __future__ import annotations
 import json
 
 
+def fragment_subpath(path: str) -> str:
+    """Return the relative directory under _f/ for a route path."""
+    return path.strip("/")
+
+
 def generate_rewriter_script(routes: list[dict]) -> str:
     """Generate a JS script that rewrites HTMX requests to static file paths."""
     route_configs = {}
     for route in routes:
         if route["path"] == "/":
             continue  # index page doesn't need rewriting
-        segment = route["path"].rsplit("/", 1)[-1]
+        segment = fragment_subpath(route["path"])
         route_configs[route["path"]] = {
             "params": [p["name"] for p in route["params"]],
             "defaults": {

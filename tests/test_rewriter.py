@@ -37,3 +37,13 @@ def test_search_not_in_rewriter(app):
     routes = discover_html_routes(app)
     script = generate_rewriter_script(routes)
     assert "/search" not in script
+
+
+def test_nested_routes_with_same_leaf_get_distinct_prefixes():
+    routes = [
+        {"path": "/iphones/viz/content", "params": []},
+        {"path": "/macbooks/viz/content", "params": []},
+    ]
+    script = generate_rewriter_script(routes)
+    assert '"/_f/iphones/viz/content/"' in script
+    assert '"/_f/macbooks/viz/content/"' in script

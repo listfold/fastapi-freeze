@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 import pytest
+from fastapi import FastAPI
+from fastapi.responses import HTMLResponse
 
 from fastapi_freeze import freeze
 
@@ -66,3 +70,30 @@ def test_strict_mode_fails_on_infinite(app, tmp_path):
     out = tmp_path / "dist"
     with pytest.raises(ValueError, match="infinite type"):
         freeze(app, output_dir=str(out), strict=True, verbose=False)
+
+
+def test_nested_routes_same_leaf_do_not_collide(tmp_path):
+    nested_app = FastAPI()
+
+    @nested_app.get("/", response_class=HTMLResponse)
+    def index():
+        return "<html><body><a href='/a'>a</a><a href='/b'>b</a></body></html>"
+
+    @nested_app.get("/a/viz/content", response_class=HTMLResponse)
+    def a_content(mode: Literal["x", "y"] = "x"):
+        return f"<div>a:{mode}</div>"
+
+    @nested_app.get("/b/viz/content", response_class=HTMLResponse)
+    def b_content(mode: Literal["x", "y"] = "x"):
+        return f"<div>b:{mode}</div>"
+
+    out = tmp_path / "dist"
+    freeze(nested_app, output_dir=str(out), verbose=False)
+
+    a_file = out / "_f" / "a" / "viz" / "content" / "x.html"
+    b_file = out / "_f" / "b" / "viz" / "content" / "x.html"
+    assert a_file.read_text() == "<div>a:x</div>"
+    assert b_file.read_text() == "<div>b:x</div>"
+    index_html = (out / "index.html").read_text()
+    assert '"/_f/a/viz/content/"' in index_html
+    assert '"/_f/b/viz/content/"' in index_html

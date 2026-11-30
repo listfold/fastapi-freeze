@@ -12,7 +12,7 @@ from fastapi import FastAPI
 from starlette.testclient import TestClient
 
 from fastapi_freeze._introspect import discover_html_routes, resolve_generators
-from fastapi_freeze._rewriter import generate_rewriter_script
+from fastapi_freeze._rewriter import fragment_subpath, generate_rewriter_script
 from fastapi_freeze._validate import validate_finite
 
 logger = logging.getLogger("fastapi_freeze")
@@ -98,7 +98,7 @@ def freeze(
                     logger.info("  %s  -> %s", path, "index.html" if path == "/" else f"{path.lstrip('/')}/index.html")
                 else:
                     # Fragment route with no params
-                    segment = path.rsplit("/", 1)[-1] or path.strip("/").replace("/", "_")
+                    segment = fragment_subpath(path) or "index"
                     frag_dir = out / "_f" / segment
                     frag_dir.mkdir(parents=True, exist_ok=True)
                     (frag_dir / ".html").write_text(resp.text)
@@ -121,7 +121,7 @@ def freeze(
                     logger.info("  %s  -> %s/index.html", path, path.lstrip("/"))
 
             # Write all param combinations to _f/
-            segment = path.rsplit("/", 1)[-1]
+            segment = fragment_subpath(path)
             frag_dir = out / "_f" / segment
             frag_dir.mkdir(parents=True, exist_ok=True)
 
