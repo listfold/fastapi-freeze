@@ -95,7 +95,13 @@ def freeze(
                         page_dir.mkdir(parents=True, exist_ok=True)
                         (page_dir / "index.html").write_text(html)
                     files_written += 1
-                    logger.info("  %s  -> %s", path, "index.html" if path == "/" else f"{path.lstrip('/')}/index.html")
+                    logger.info(
+                        "  %s  -> %s",
+                        path,
+                        "index.html"
+                        if path == "/"
+                        else f"{path.lstrip('/')}/index.html",
+                    )
                 else:
                     # Fragment route with no params
                     segment = fragment_subpath(path) or "index"

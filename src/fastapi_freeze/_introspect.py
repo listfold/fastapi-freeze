@@ -135,8 +135,7 @@ def resolve_generators(
                     seen[k].add(v)
                     param_values[k].append(v)
         params = [
-            {"name": k, "values": param_values[k], "default": None}
-            for k in param_keys
+            {"name": k, "values": param_values[k], "default": None} for k in param_keys
         ]
         routes.append({"path": path, "params": params})
         logger.info("  Generator: %s -> %d values", path, len(items))
