@@ -85,10 +85,12 @@ def freeze(
     static_dir: str | None = None,
     max_files: int = 100_000,
     strict: bool = False,
-    verbose: bool = True,
     url_generators: dict[str, Callable[[], Iterable[dict[str, str]]]] | None = None,
 ) -> None:
     """Freeze a FastAPI+HTMX app into a static site.
+
+    Progress is logged at INFO to the "fastapi_freeze" logger; configure
+    logging to see it (the CLI does).
 
     Args:
         app: The FastAPI application instance.
@@ -96,24 +98,18 @@ def freeze(
         static_dir: Path to static assets to copy (auto-detected if None).
         max_files: Maximum allowed files before refusing to build.
         strict: If True, fail on routes with infinite params.
-        verbose: If True, log progress to the fastapi_freeze logger.
         url_generators: Optional dict mapping route paths to generator functions.
             Each generator yields dicts of query params (one dict per URL to freeze).
             Generators run inside the TestClient context (after lifespan), so the
             database and other startup resources are available. This is the
             fastapi-freeze equivalent of Frozen-Flask's URL generators.
     """
-    if verbose:
-        handler = logging.StreamHandler()
-        handler.setFormatter(logging.Formatter("%(message)s"))
-        logger.addHandler(handler)
-        logger.setLevel(logging.INFO)
-
     out = Path(output_dir)
     if out.exists() and any(out.iterdir()) and not (out / MARKER).exists():
         raise ValueError(
             f"{out} is not empty and was not made by fastapi-freeze; "
-            "refusing to delete it. Choose an empty or new output directory."
+            "refusing to delete it. Choose an empty or new output directory, "
+            "or delete it yourself if it is output from an older fastapi-freeze."
         )
     if out.exists():
         shutil.rmtree(out)

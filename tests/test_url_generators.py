@@ -114,7 +114,6 @@ def test_generator_freezes_str_param_route(tmp_path):
     freeze(
         app,
         output_dir=str(out),
-        verbose=False,
         url_generators={"/item": gen},
     )
 
@@ -161,7 +160,6 @@ def test_generator_runs_after_lifespan(tmp_path):
     freeze(
         app,
         output_dir=str(tmp_path / "dist"),
-        verbose=False,
         url_generators={"/item": gen},
     )
 
@@ -178,7 +176,6 @@ def test_generator_route_in_rewriter(tmp_path):
     freeze(
         app,
         output_dir=str(out),
-        verbose=False,
         url_generators={"/item": gen},
     )
 
@@ -213,7 +210,6 @@ def test_generator_combined_with_openapi_routes(tmp_path):
     freeze(
         app,
         output_dir=str(out),
-        verbose=False,
         url_generators={"/item": gen},
     )
 
@@ -241,7 +237,6 @@ def test_generator_freezes_only_yielded_urls(tmp_path):
     freeze(
         app,
         output_dir=str(out),
-        verbose=False,
         url_generators={
             "/item": lambda: [
                 {"cat": "phones", "id": "1"},

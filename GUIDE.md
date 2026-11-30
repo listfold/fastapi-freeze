@@ -15,7 +15,7 @@ The pattern:
 ```
 User clicks control
   → HTMX fires GET request to /viz/content?price_field=launch_price_usd&use_tco=true
-  → Rewriter intercepts, rewrites URL to /_f/content/launch_price_usd_true_false_false.html
+  → Rewriter intercepts, rewrites URL to /_f/iphones/viz/content/launch_price_usd~true~false~false.html
   → HTMX fetches that static file from the host (S3, GitHub Pages, CDN, etc.)
   → Host returns pre-rendered HTML fragment (just like serving an image or CSS file)
   → HTMX swaps fragment into the page
@@ -67,8 +67,8 @@ fastapi-freeze distinguishes between two types of HTML routes:
 
 ```
 Full-page routes:                    Fragment routes:
-  /           → index.html             /iphones/viz/content → _f/content/*.html
-  /iphones    → iphones/index.html     /iphones/viz/table   → _f/table/*.html
+  /           → index.html             /iphones/viz/content → _f/iphones/viz/content/*.html
+  /iphones    → iphones/index.html     /iphones/viz/table   → _f/iphones/viz/table/*.html
 ```
 
 **How fastapi-freeze handles this:** At freeze time, it checks each response body for `<!DOCTYPE` to determine the route type. Full-page routes are written as `{path}/index.html` (directly navigable on any static host) with the rewriter script injected. Fragment routes are written to `_f/` only, reached via the HTMX rewriter.
@@ -217,13 +217,12 @@ fastapi-freeze validates some of these automatically. Others are your responsibi
 | Static assets at `/static` | Auto-detected; other mount points need `--static-dir` flag |
 | `</body>` tag present in index | Rewriter script is injected before `</body>` |
 | HTMX is loaded in the page | The rewriter hooks `htmx:configRequest` — no HTMX, no rewriting |
-| Parameter values don't contain `_` | Filenames use `_` as separator between param values |
+| Parameter values use only letters, digits, `_`, `.` and `-` | Values become file names joined by `~`; any other value stops the build with an error |
 
 ### Implicit assumptions to be aware of
 
 | Assumption | Risk |
 |------------|------|
-| Route paths use the last segment for fragment dirs (`/viz/content` -> `_f/content/`) | Routes with identical last segments will collide (e.g., `/a/widget` and `/b/widget` both write to `_f/widget/`) |
 | Index route at `/` gets rewriter injection | If `/` isn't a route or has infinite params, the rewriter has nowhere to be injected |
 | App works with Starlette TestClient | Custom ASGI middleware or startup dependencies may need build-time workarounds (like pareto's DuckDB monkey-patch) |
 

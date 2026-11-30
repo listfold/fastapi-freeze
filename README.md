@@ -21,6 +21,10 @@ from myapp.main import app
 freeze(app, output_dir="dist")
 ```
 
+Progress goes to the `fastapi_freeze` logger at INFO. To see it, configure logging, e.g. `logging.basicConfig(level=logging.INFO)`.
+
+`freeze` only deletes an existing output directory that it made itself (it holds a `.fastapi-freeze` marker). It refuses any other non-empty directory.
+
 ### CLI
 
 ```bash

@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import importlib
 import logging
+import os
 import sys
 
 
@@ -54,7 +55,8 @@ def main(argv: list[str] | None = None) -> None:
         module_path = args.app
         attr_name = "app"
 
-    # Import the app
+    # Import the app; like uvicorn, look in the current directory first
+    sys.path.insert(0, os.getcwd())
     try:
         module = importlib.import_module(module_path)
     except ImportError as e:
@@ -69,8 +71,9 @@ def main(argv: list[str] | None = None) -> None:
         )
         sys.exit(1)
 
-    if args.quiet:
-        logging.getLogger("fastapi_freeze").setLevel(logging.WARNING)
+    if not args.quiet:
+        logging.basicConfig(format="%(message)s")
+        logging.getLogger("fastapi_freeze").setLevel(logging.INFO)
 
     from fastapi_freeze._core import freeze
 
@@ -80,5 +83,4 @@ def main(argv: list[str] | None = None) -> None:
         static_dir=args.static_dir,
         max_files=args.max_files,
         strict=args.strict,
-        verbose=not args.quiet,
     )

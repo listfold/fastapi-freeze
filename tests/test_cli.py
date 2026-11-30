@@ -92,3 +92,21 @@ def test_strict_flag(monkeypatch, tmp_path):
     out = tmp_path / "dist"
     with pytest.raises(ValueError, match="infinite type"):
         main(["mymodule", "-o", str(out), "-q", "--strict"])
+
+
+def test_imports_app_from_current_directory(tmp_path, monkeypatch):
+    import sys
+
+    (tmp_path / "cwd_app.py").write_text(
+        "from fastapi import FastAPI\n"
+        "from fastapi.responses import HTMLResponse\n"
+        "app = FastAPI()\n"
+        "@app.get('/', response_class=HTMLResponse)\n"
+        "def home():\n"
+        "    return '<html><body>x</body></html>'\n"
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    monkeypatch.delitem(sys.modules, "cwd_app", raising=False)
+    main(["cwd_app:app", "-o", str(tmp_path / "dist"), "-q"])
+    assert (tmp_path / "dist" / "index.html").exists()
