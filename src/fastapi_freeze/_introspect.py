@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Iterable
+from enum import Enum
 from typing import Any
 
 from fastapi import FastAPI
@@ -51,6 +52,8 @@ def _extract_params(operation: dict, spec: dict) -> list[dict[str, Any]]:
     """Extract query parameters and their finite value sets from an operation."""
     params = []
     for p in operation.get("parameters", []):
+        if p.get("in") == "path":
+            raise ValueError(f"Path parameter '{p['name']}' is not supported.")
         if p.get("in") != "query":
             continue
         schema = _resolve_schema(p.get("schema", {}), spec)
@@ -85,8 +88,12 @@ def _resolve_schema(schema: dict, spec: dict) -> dict:
     return schema
 
 
-def _finite_values(schema: dict) -> list[str] | None:
-    """Return the finite set of string values for a parameter, or None if infinite."""
+def _finite_values(schema: dict) -> list[str] | range | None:
+    """Return the finite set of values for a parameter, or None if infinite.
+
+    Integer ranges stay lazy so a huge range fails the max_files check
+    without first being built in memory.
+    """
     if schema.get("enum"):
         return [str(v) for v in schema["enum"]]
     if schema.get("type") == "boolean":
@@ -102,8 +109,17 @@ def _finite_values(schema: dict) -> list[str] | None:
             hi = exc_hi - 1
         if lo is not None and hi is not None:
             step = schema.get("multipleOf", 1)
-            return [str(i) for i in range(lo, hi + 1, step)]
+            return range(lo, hi + 1, step)
     return None
+
+
+def _as_query_value(v: Any) -> str:
+    """Spell a value the way it appears in a browser's query string."""
+    if isinstance(v, bool):
+        return str(v).lower()
+    if isinstance(v, Enum):
+        return str(v.value)
+    return str(v)
 
 
 def resolve_generators(
@@ -112,8 +128,9 @@ def resolve_generators(
     """Call URL generator functions and convert to route dicts.
 
     Each generator yields dicts of query params — one dict per URL to freeze.
-    Values are collected per param key and deduplicated to produce the same
-    route dict format that discover_html_routes() returns.
+    Exactly those URLs are frozen (duplicates dropped); they are kept in
+    route["urls"]. route["params"] lists the keys in the first item's order,
+    which is the order the rewriter script joins values in.
 
     This is the fastapi-freeze equivalent of Frozen-Flask's URL generators.
     Generators run at freeze time (inside the TestClient context), so the
@@ -125,18 +142,20 @@ def resolve_generators(
         if not items:
             logger.warning("Generator for %s yielded no items, skipping", path)
             continue
-        param_keys = list(items[0].keys())
-        param_values: dict[str, list[str]] = {k: [] for k in param_keys}
-        seen: dict[str, set[str]] = {k: set() for k in param_keys}
+        keys = list(items[0])
+        urls: list[dict[str, str]] = []
+        seen: set[tuple[str, ...]] = set()
         for item in items:
-            for k in param_keys:
-                v = str(item[k])
-                if v not in seen[k]:
-                    seen[k].add(v)
-                    param_values[k].append(v)
-        params = [
-            {"name": k, "values": param_values[k], "default": None} for k in param_keys
-        ]
-        routes.append({"path": path, "params": params})
-        logger.info("  Generator: %s -> %d values", path, len(items))
+            if set(item) != set(keys):
+                raise ValueError(
+                    f"Generator for {path} yielded keys {sorted(item)}; "
+                    f"expected {sorted(keys)} like its first item."
+                )
+            url = {k: _as_query_value(item[k]) for k in keys}
+            if tuple(url.values()) not in seen:
+                seen.add(tuple(url.values()))
+                urls.append(url)
+        params = [{"name": k, "default": None} for k in keys]
+        routes.append({"path": path, "params": params, "urls": urls})
+        logger.info("  Generator: %s -> %d URLs", path, len(urls))
     return routes

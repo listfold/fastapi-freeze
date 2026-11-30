@@ -19,22 +19,22 @@ def test_enum():
 
 def test_bounded_int_ge_le():
     schema = {"type": "integer", "minimum": 1, "maximum": 5}
-    assert _finite_values(schema) == ["1", "2", "3", "4", "5"]
+    assert _finite_values(schema) == range(1, 6)
 
 
 def test_bounded_int_gt_lt():
     schema = {"type": "integer", "exclusiveMinimum": 0, "exclusiveMaximum": 4}
-    assert _finite_values(schema) == ["1", "2", "3"]
+    assert _finite_values(schema) == range(1, 4)
 
 
 def test_bounded_int_mixed():
     schema = {"type": "integer", "minimum": 1, "exclusiveMaximum": 5}
-    assert _finite_values(schema) == ["1", "2", "3", "4"]
+    assert _finite_values(schema) == range(1, 5)
 
 
 def test_bounded_int_multiple_of():
     schema = {"type": "integer", "minimum": 0, "maximum": 10, "multipleOf": 2}
-    assert _finite_values(schema) == ["0", "2", "4", "6", "8", "10"]
+    assert _finite_values(schema) == range(0, 11, 2)
 
 
 def test_infinite_str():

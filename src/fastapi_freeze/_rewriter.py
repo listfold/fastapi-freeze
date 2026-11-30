@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import json
 
+# Joins query values into a fragment file name. Must match the JS below.
+SEP = "~"
+
 
 def fragment_subpath(path: str) -> str:
     """Return the relative directory under _f/ for a route path."""
@@ -43,7 +46,7 @@ document.body.addEventListener('htmx:configRequest', function(evt) {{
   var p = evt.detail.parameters;
   var key = route.params.map(function(name) {{
     return url.searchParams.get(name) || p[name] || route.defaults[name];
-  }}).join('_');
+  }}).join('{SEP}');
   evt.detail.path = route.prefix + key + '.html';
   evt.detail.parameters = {{}};
 }});

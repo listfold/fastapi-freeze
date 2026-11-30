@@ -29,8 +29,11 @@ def test_single_param_generator():
     routes = resolve_generators({"/items": gen})
     assert len(routes) == 1
     assert routes[0]["path"] == "/items"
-    assert routes[0]["params"] == [
-        {"name": "slug", "values": ["item-a", "item-b", "item-c"], "default": None}
+    assert routes[0]["params"] == [{"name": "slug", "default": None}]
+    assert routes[0]["urls"] == [
+        {"slug": "item-a"},
+        {"slug": "item-b"},
+        {"slug": "item-c"},
     ]
 
 
@@ -42,9 +45,12 @@ def test_multi_param_generator():
 
     routes = resolve_generators({"/product": gen})
     assert len(routes) == 1
-    params = {p["name"]: p["values"] for p in routes[0]["params"]}
-    assert params["color"] == ["red", "blue"]
-    assert params["size"] == ["sm", "lg"]
+    # Exactly the yielded URLs, not every mix of colors and sizes
+    assert routes[0]["urls"] == [
+        {"color": "red", "size": "sm"},
+        {"color": "blue", "size": "lg"},
+        {"color": "red", "size": "lg"},
+    ]
 
 
 def test_deduplicates_values():
@@ -54,7 +60,7 @@ def test_deduplicates_values():
         yield {"tag": "b"}
 
     routes = resolve_generators({"/tags": gen})
-    assert routes[0]["params"][0]["values"] == ["a", "b"]
+    assert routes[0]["urls"] == [{"tag": "a"}, {"tag": "b"}]
 
 
 def test_empty_generator_skipped():
@@ -218,3 +224,38 @@ def test_generator_combined_with_openapi_routes(tmp_path):
     # Generator route files
     assert (out / "_f" / "item" / "one.html").exists()
     assert (out / "_f" / "item" / "two.html").exists()
+
+
+def test_generator_freezes_only_yielded_urls(tmp_path):
+    app = FastAPI()
+
+    @app.get("/item", response_class=HTMLResponse)
+    def item(cat: str, id: str):
+        if (cat, id) not in {("phones", "1"), ("laptops", "2")}:
+            from fastapi import HTTPException
+
+            raise HTTPException(404)
+        return f"{cat}{id}"
+
+    out = tmp_path / "dist"
+    freeze(
+        app,
+        output_dir=str(out),
+        verbose=False,
+        url_generators={
+            "/item": lambda: [
+                {"cat": "phones", "id": "1"},
+                {"cat": "laptops", "id": "2"},
+            ]
+        },
+    )
+    files = sorted(p.name for p in (out / "_f" / "item").glob("*.html"))
+    assert files == ["laptops~2.html", "phones~1.html"]
+
+
+def test_generator_values_are_spelled_like_the_browser():
+    class Color(str, enum.Enum):
+        red = "red"
+
+    routes = resolve_generators({"/x": lambda: [{"c": Color.red, "on": True, "n": 3}]})
+    assert routes[0]["urls"] == [{"c": "red", "on": "true", "n": "3"}]

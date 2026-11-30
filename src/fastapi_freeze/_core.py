@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import itertools
 import logging
+import re
 import shutil
 from collections.abc import Callable, Iterable
 from pathlib import Path
@@ -12,10 +13,37 @@ from fastapi import FastAPI
 from starlette.testclient import TestClient
 
 from fastapi_freeze._introspect import discover_html_routes, resolve_generators
-from fastapi_freeze._rewriter import fragment_subpath, generate_rewriter_script
+from fastapi_freeze._rewriter import SEP, fragment_subpath, generate_rewriter_script
 from fastapi_freeze._validate import validate_finite
 
 logger = logging.getLogger("fastapi_freeze")
+
+# Written into every output dir; only dirs holding it may be deleted on rebuild.
+MARKER = ".fastapi-freeze"
+# Query values become file names and URL path segments. SEP is excluded, so
+# two different value tuples can never produce the same file name.
+_SAFE_VALUE = re.compile(r"[A-Za-z0-9_.-]+")
+
+
+def _combos(route: dict) -> list[dict[str, str]]:
+    """Every query dict to fetch for a route, values as strings."""
+    if "urls" in route:  # from a URL generator: exactly the URLs it yielded
+        return route["urls"]
+    names = [p["name"] for p in route["params"]]
+    return [
+        dict(zip(names, map(str, combo), strict=True))
+        for combo in itertools.product(*(p["values"] for p in route["params"]))
+    ]
+
+
+def _filename(path: str, query: dict[str, str]) -> str:
+    for name, value in query.items():
+        if not _SAFE_VALUE.fullmatch(value):
+            raise ValueError(
+                f"{path}: value {value!r} of '{name}' cannot be a file name. "
+                "Use only letters, digits, '_', '.' and '-'."
+            )
+    return SEP.join(query.values()) + ".html"
 
 
 def _is_full_page(html: str) -> bool:
@@ -55,9 +83,15 @@ def freeze(
         logger.setLevel(logging.INFO)
 
     out = Path(output_dir)
+    if out.exists() and any(out.iterdir()) and not (out / MARKER).exists():
+        raise ValueError(
+            f"{out} is not empty and was not made by fastapi-freeze; "
+            "refusing to delete it. Choose an empty or new output directory."
+        )
     if out.exists():
         shutil.rmtree(out)
     out.mkdir(parents=True)
+    (out / MARKER).touch()
 
     # Discover routes from OpenAPI (infinite params skipped)
     routes = discover_html_routes(app, strict=strict)
@@ -113,7 +147,11 @@ def freeze(
                 continue
 
             # Routes with params: check if full page, write index.html if so
-            resp = client.get(path, params={p["name"]: p["values"][0] for p in params})
+            combos = _combos(route)
+            if not combos:
+                logger.warning("Skipping %s: a parameter has no values", path)
+                continue
+            resp = client.get(path, params=combos[0])
             if _is_full_page(resp.text):
                 # Full-page route with params: write default-params version
                 # as {path}/index.html for direct browser navigation
@@ -131,26 +169,17 @@ def freeze(
             frag_dir = out / "_f" / segment
             frag_dir.mkdir(parents=True, exist_ok=True)
 
-            value_lists = [p["values"] for p in params]
-            combos = list(itertools.product(*value_lists))
-
+            defaults = {p["name"]: p.get("default") for p in params}
             for combo in combos:
-                query: dict[str, str] = {}
-                key_parts = []
-                for p, val in zip(params, combo, strict=True):
-                    # Match browser behavior: omit checkbox when false
-                    if p.get("default") is False and val == "false":
-                        pass  # omit from query string
-                    elif p.get("default") is True and val == "true":
-                        query[p["name"]] = val
-                    else:
-                        query[p["name"]] = val
-                    key_parts.append(val)
-
+                filename = _filename(path, combo)
+                # Match browser behavior: an unchecked checkbox is omitted
+                query = {
+                    k: v
+                    for k, v in combo.items()
+                    if not (defaults.get(k) is False and v == "false")
+                }
                 resp = client.get(path, params=query)
                 resp.raise_for_status()
-
-                filename = "_".join(key_parts) + ".html"
                 (frag_dir / filename).write_text(resp.text)
                 files_written += 1
 

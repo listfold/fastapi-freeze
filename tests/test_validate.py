@@ -21,10 +21,8 @@ def test_raises_on_exceeding_max_files(app):
         validate_finite(routes, max_files=5)
 
 
-def test_annotates_cardinality(app):
+def test_does_not_modify_routes(app):
     routes = discover_html_routes(app)
+    before = repr(routes)
     validate_finite(routes)
-    widget = next(r for r in routes if r["path"] == "/widget")
-    assert widget["cardinality"] == 18
-    slider = next(r for r in routes if r["path"] == "/slider")
-    assert slider["cardinality"] == 10
+    assert repr(routes) == before
