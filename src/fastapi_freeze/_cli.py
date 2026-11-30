@@ -71,16 +71,27 @@ def main(argv: list[str] | None = None) -> None:
         )
         sys.exit(1)
 
-    if not args.quiet:
-        logging.basicConfig(format="%(message)s")
-        logging.getLogger("fastapi_freeze").setLevel(logging.INFO)
-
     from fastapi_freeze._core import freeze
 
-    freeze(
-        app,
-        output_dir=args.output_dir,
-        static_dir=args.static_dir,
-        max_files=args.max_files,
-        strict=args.strict,
-    )
+    # Own handler, not basicConfig: the app may already have configured
+    # logging on import, which would make basicConfig a no-op.
+    log = logging.getLogger("fastapi_freeze")
+    handler = logging.StreamHandler()
+    handler.setFormatter(logging.Formatter("%(message)s"))
+    old_level = log.level
+    log.setLevel(logging.WARNING if args.quiet else logging.INFO)
+    if not args.quiet:
+        log.addHandler(handler)
+        log.propagate = False  # don't print each line again via the app's root handler
+    try:
+        freeze(
+            app,
+            output_dir=args.output_dir,
+            static_dir=args.static_dir,
+            max_files=args.max_files,
+            strict=args.strict,
+        )
+    finally:
+        log.removeHandler(handler)
+        log.propagate = True
+        log.setLevel(old_level)

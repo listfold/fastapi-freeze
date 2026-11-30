@@ -110,3 +110,30 @@ def test_imports_app_from_current_directory(tmp_path, monkeypatch):
     monkeypatch.delitem(sys.modules, "cwd_app", raising=False)
     main(["cwd_app:app", "-o", str(tmp_path / "dist"), "-q"])
     assert (tmp_path / "dist" / "index.html").exists()
+
+
+def test_progress_shown_once_when_app_configures_logging(tmp_path, monkeypatch, capsys):
+    import logging
+    import sys
+
+    (tmp_path / "logging_app.py").write_text(
+        "import logging\n"
+        "h = logging.StreamHandler()\n"
+        "h.setLevel(logging.WARNING)\n"
+        "logging.getLogger().addHandler(h)\n"
+        "from fastapi import FastAPI\n"
+        "from fastapi.responses import HTMLResponse\n"
+        "app = FastAPI()\n"
+        "@app.get('/', response_class=HTMLResponse)\n"
+        "def home():\n"
+        "    return '<html><body>x</body></html>'\n"
+    )
+    root = logging.getLogger()
+    monkeypatch.setattr(root, "handlers", list(root.handlers))
+    monkeypatch.setattr(root, "level", root.level)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    monkeypatch.delitem(sys.modules, "logging_app", raising=False)
+    main(["logging_app:app", "-o", str(tmp_path / "dist")])
+    assert capsys.readouterr().err.count("Done:") == 1
+    assert logging.getLogger("fastapi_freeze").handlers == []
