@@ -47,7 +47,7 @@ document.body.addEventListener('htmx:configRequest', function(evt) {{
   var key = route.params.map(function(name) {{
     return url.searchParams.get(name) || p[name] || route.defaults[name];
   }}).join('{SEP}');
-  evt.detail.path = route.prefix + key + '.html';
+  evt.detail.path = route.prefix + (key || 'index') + '.html';
   evt.detail.parameters = {{}};
 }});
 </script>"""

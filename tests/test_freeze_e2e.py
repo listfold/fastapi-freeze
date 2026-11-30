@@ -186,3 +186,102 @@ def test_empty_int_range_is_skipped(tmp_path):
     out = tmp_path / "dist"
     freeze(app, output_dir=str(out), verbose=False)
     assert not (out / "_f" / "n").exists()
+
+
+def test_script_goes_before_uppercase_body(tmp_path):
+    app = FastAPI()
+
+    @app.get("/", response_class=HTMLResponse)
+    def index():
+        return "<!DOCTYPE html><HTML><BODY>x</BODY></HTML>"
+
+    out = tmp_path / "dist"
+    freeze(app, output_dir=str(out), verbose=False)
+    html = (out / "index.html").read_text()
+    assert html.count("htmx:configRequest") == 1
+    assert html.index("htmx:configRequest") < html.index("</BODY>")
+
+
+def test_output_works_on_github_pages(tmp_path):
+    app = FastAPI()
+
+    @app.get("/", response_class=HTMLResponse)
+    def index():
+        return "<html><body>x</body></html>"
+
+    @app.get("/nav", response_class=HTMLResponse)
+    def nav():
+        return "<nav>n</nav>"
+
+    out = tmp_path / "dist"
+    freeze(app, output_dir=str(out), verbose=False)
+    assert (out / ".nojekyll").exists()
+    # No dotfile fragment: Jekyll and some hosts do not serve dotfiles
+    assert (out / "_f" / "nav" / "index.html").read_text() == "<nav>n</nav>"
+    assert "(key || 'index')" in (out / "index.html").read_text()
+
+
+def test_copies_every_static_mount(tmp_path):
+    from fastapi.staticfiles import StaticFiles
+
+    assets = tmp_path / "assets_src"
+    assets.mkdir()
+    (assets / "app.css").write_text("body{}")
+    app = FastAPI()
+    app.mount("/assets", StaticFiles(directory=assets), name="assets")
+
+    @app.get("/", response_class=HTMLResponse)
+    def index():
+        return "<html><body>x</body></html>"
+
+    out = tmp_path / "dist"
+    freeze(app, output_dir=str(out), verbose=False)
+    assert (out / "assets" / "app.css").read_text() == "body{}"
+
+
+def test_warns_when_full_page_has_no_default(tmp_path, caplog):
+    app = FastAPI()
+
+    @app.get("/page", response_class=HTMLResponse)
+    def page(mode: Literal["a", "b"]):
+        return f"<html><body>{mode}</body></html>"
+
+    freeze(app, output_dir=str(tmp_path / "dist"), verbose=False)
+    assert "no page/index.html written" in caplog.text
+
+
+def test_script_placement_survives_non_ascii(tmp_path):
+    app = FastAPI()
+
+    @app.get("/", response_class=HTMLResponse)
+    def index():
+        return "<html><body>İİİİ text</BODY></html>"
+
+    out = tmp_path / "dist"
+    freeze(app, output_dir=str(out), verbose=False)
+    html = (out / "index.html").read_text()
+    assert "İİİİ text<script>" in html
+    assert html.endswith("</script>\n</BODY></html>")
+
+
+def test_plain_pages_are_not_rewritten_to_fragments(tmp_path):
+    app = FastAPI()
+
+    @app.get("/", response_class=HTMLResponse)
+    def index():
+        return "<html><body>home</body></html>"
+
+    @app.get("/about", response_class=HTMLResponse)
+    def about():
+        return "<html><body>about</body></html>"
+
+    @app.get("/nav", response_class=HTMLResponse)
+    def nav():
+        return "<nav>n</nav>"
+
+    out = tmp_path / "dist"
+    freeze(app, output_dir=str(out), verbose=False)
+    script = (out / "index.html").read_text()
+    assert '"/about"' not in script  # served at about/index.html as is
+    assert '"/nav"' in script  # fragment: rewritten to _f/nav/index.html
+    assert (out / "about" / "index.html").exists()

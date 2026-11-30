@@ -10,6 +10,8 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 
 from fastapi import FastAPI
+from starlette.routing import Mount
+from starlette.staticfiles import StaticFiles
 from starlette.testclient import TestClient
 
 from fastapi_freeze._introspect import discover_html_routes, resolve_generators
@@ -23,6 +25,7 @@ MARKER = ".fastapi-freeze"
 # Query values become file names and URL path segments. SEP is excluded, so
 # two different value tuples can never produce the same file name.
 _SAFE_VALUE = re.compile(r"[A-Za-z0-9_.-]+")
+_BODY_END = re.compile(r"</body\s*>", re.IGNORECASE)
 
 
 def _combos(route: dict) -> list[dict[str, str]]:
@@ -34,6 +37,30 @@ def _combos(route: dict) -> list[dict[str, str]]:
         dict(zip(names, map(str, combo), strict=True))
         for combo in itertools.product(*(p["values"] for p in route["params"]))
     ]
+
+
+def _inject(html: str, script: str) -> str:
+    """Put the script before the last </body>, any case; else at the end."""
+    # Search the original string: lower() can change its length (e.g. "İ").
+    ends = list(_BODY_END.finditer(html))
+    if not ends:
+        return html + script
+    i = ends[-1].start()
+    return html[:i] + script + "\n" + html[i:]
+
+
+def _static_mounts(app: FastAPI) -> dict[str, str]:
+    """Output subdirectory -> source directory for each StaticFiles mount."""
+    mounts = {}
+    for route in app.routes:
+        if isinstance(route, Mount) and isinstance(route.app, StaticFiles):
+            if route.path in ("", "/"):
+                logger.warning("Skipping static mount at /: it would overwrite pages")
+            elif route.app.directory:
+                mounts[route.path.strip("/")] = str(route.app.directory)
+            else:
+                logger.warning("Skipping static mount at %s: no directory", route.path)
+    return mounts
 
 
 def _filename(path: str, query: dict[str, str]) -> str:
@@ -92,6 +119,8 @@ def freeze(
         shutil.rmtree(out)
     out.mkdir(parents=True)
     (out / MARKER).touch()
+    # GitHub Pages runs Jekyll, which would drop the _f/ directory.
+    (out / ".nojekyll").touch()
 
     # Discover routes from OpenAPI (infinite params skipped)
     routes = discover_html_routes(app, strict=strict)
@@ -109,7 +138,9 @@ def freeze(
             raise ValueError("No HTML GET routes found in the app.")
 
         total_expected = validate_finite(routes, max_files=max_files)
-        rewriter = generate_rewriter_script(routes)
+        # Full pages are written after the loop, once the rewriter is known.
+        pages: dict[str, str] = {}
+        plain_pages: set[str] = set()  # full pages with no params: not rewritten
         for route in routes:
             path = route["path"]
             params = route["params"]
@@ -120,30 +151,16 @@ def freeze(
                 resp.raise_for_status()
 
                 if _is_full_page(resp.text):
-                    # Full-page route: write to {path}/index.html for direct navigation
-                    html = resp.text.replace("</body>", f"{rewriter}\n</body>")
-                    if path == "/":
-                        (out / "index.html").write_text(html)
-                    else:
-                        page_dir = out / path.lstrip("/")
-                        page_dir.mkdir(parents=True, exist_ok=True)
-                        (page_dir / "index.html").write_text(html)
-                    files_written += 1
-                    logger.info(
-                        "  %s  -> %s",
-                        path,
-                        "index.html"
-                        if path == "/"
-                        else f"{path.lstrip('/')}/index.html",
-                    )
+                    pages[path] = resp.text
+                    plain_pages.add(path)
                 else:
                     # Fragment route with no params
                     segment = fragment_subpath(path) or "index"
                     frag_dir = out / "_f" / segment
                     frag_dir.mkdir(parents=True, exist_ok=True)
-                    (frag_dir / ".html").write_text(resp.text)
+                    (frag_dir / "index.html").write_text(resp.text)
                     files_written += 1
-                    logger.info("  %s  -> _f/%s/.html", path, segment)
+                    logger.info("  %s  -> _f/%s/index.html", path, segment)
                 continue
 
             # Routes with params: check if full page, write index.html if so
@@ -156,13 +173,15 @@ def freeze(
                 # Full-page route with params: write default-params version
                 # as {path}/index.html for direct browser navigation
                 default_resp = client.get(path)
-                if default_resp.is_success:
-                    html = default_resp.text.replace("</body>", f"{rewriter}\n</body>")
-                    page_dir = out / path.lstrip("/")
-                    page_dir.mkdir(parents=True, exist_ok=True)
-                    (page_dir / "index.html").write_text(html)
-                    files_written += 1
-                    logger.info("  %s  -> %s/index.html", path, path.lstrip("/"))
+                if not default_resp.is_success:
+                    logger.warning(
+                        "  %s without parameters returned %d; no %s/index.html written",
+                        path,
+                        default_resp.status_code,
+                        path.lstrip("/"),
+                    )
+                else:
+                    pages[path] = default_resp.text
 
             # Write all param combinations to _f/
             segment = fragment_subpath(path)
@@ -185,23 +204,27 @@ def freeze(
 
             logger.info("  %s  -> %d files in _f/%s/", path, len(combos), segment)
 
-    # Copy static assets
-    if static_dir is None:
-        # Auto-detect from FastAPI mounted paths
-        static_src = None
-        for route in app.routes:
-            if hasattr(route, "path") and hasattr(route, "app"):
-                if route.path == "/static":  # type: ignore[union-attr]
-                    static_src = route.app.directory  # type: ignore[union-attr]
-                    break
-    else:
-        static_src = static_dir
+    # A plain page is served at its own path, so HTMX requests to it must
+    # not be rewritten to _f/.
+    rewriter = generate_rewriter_script(
+        [r for r in routes if r["path"] not in plain_pages]
+    )
+    for path, html in pages.items():
+        page_dir = out / path.strip("/")
+        page_dir.mkdir(parents=True, exist_ok=True)
+        (page_dir / "index.html").write_text(_inject(html, rewriter))
+        files_written += 1
+        logger.info("  %s  -> %s", path, (page_dir / "index.html").relative_to(out))
 
-    if static_src:
-        dest = out / "static"
-        shutil.copytree(static_src, dest, dirs_exist_ok=True)
+    # Copy static assets
+    mounts = {"static": static_dir} if static_dir else _static_mounts(app)
+    for rel, src in mounts.items():
+        dest = out / rel
+        if dest.exists():
+            logger.warning("Static mount %s overwrites frozen files in %s/", src, rel)
+        shutil.copytree(src, dest, dirs_exist_ok=True)
         static_count = sum(1 for f in dest.rglob("*") if f.is_file())
-        logger.info("  static/  -> %d files", static_count)
+        logger.info("  %s/  -> %d files", rel, static_count)
 
     # Completeness check — full-page routes with params produce an extra
     # index.html beyond the _f/ fragments, so files_written >= total_expected.
