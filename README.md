@@ -4,6 +4,8 @@
 
 Now you can use your favorite full-stack framework as a static site generator.
 
+By reading the finite values from the OpenAPI types (Literal, Enum, bool, bounded int) that [pydantic](https://pydantic.dev/docs/validation/latest/get-started/) produces we can generate a static exhaustive set of HTML responses, instead of crawling or listing them by hand (though we can do that too).
+
 ### Wait isn't this just a cache?
 
 Yes basically.
