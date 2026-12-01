@@ -8,22 +8,65 @@ from enum import Enum
 from typing import Any
 
 from fastapi import FastAPI
+from fastapi.routing import APIRoute
 
 logger = logging.getLogger("fastapi_freeze")
 
 
-def discover_html_routes(app: FastAPI, *, strict: bool = False) -> list[dict[str, Any]]:
+_MARK = "__fastapi_freeze_values__"
+UrlGen = Callable[[], Iterable[dict[str, Any]]]
+
+
+def freeze_values(gen: UrlGen) -> Callable:
+    """Mark a route with the function that lists the URLs to freeze for it.
+
+    Use it when a query parameter's values come from data (e.g. slugs in a
+    database), so its type cannot list them. `gen` returns one dict of query
+    params per URL. It runs after the app's lifespan startup, so the
+    database is available; pass the function itself, do not call it.
+
+        @app.get("/item", response_class=HTMLResponse)
+        @freeze_values(lambda: [{"slug": s} for s in all_slugs()])
+        def item(slug: str): ...
+    """
+    if not callable(gen):
+        raise TypeError("freeze_values needs a function; pass it without calling it")
+
+    def mark(fn):
+        # Same object, no wrapper, so it works above or below @app.get
+        setattr(fn, _MARK, gen)
+        return fn
+
+    return mark
+
+
+def route_generators(app: FastAPI) -> dict[str, UrlGen]:
+    """Path -> generator for every GET route marked with freeze_values."""
+    return {
+        r.path: getattr(r.endpoint, _MARK)
+        for r in app.routes
+        if isinstance(r, APIRoute) and "GET" in r.methods and hasattr(r.endpoint, _MARK)
+    }
+
+
+def discover_html_routes(
+    app: FastAPI, *, strict: bool = False, skip: Iterable[str] = ()
+) -> list[dict[str, Any]]:
     """Return a list of HTML GET routes with their parameter metadata.
 
     Each entry: {path, params: [{name, values, default}, ...]}
 
     If strict=False (default), routes with infinite parameters are
     skipped with a warning. If strict=True, they raise ValueError.
+    Paths in `skip` (those covered by a URL generator) are left out.
     """
+    skip = set(skip)
     spec = app.openapi()
     routes: list[dict[str, Any]] = []
 
     for path, path_item in spec.get("paths", {}).items():
+        if path in skip:
+            continue
         get_op = path_item.get("get")
         if not get_op:
             continue
@@ -138,6 +181,8 @@ def resolve_generators(
     """
     routes: list[dict[str, Any]] = []
     for path, gen_func in url_generators.items():
+        if "{" in path:
+            raise ValueError(f"{path}: URL generators supply query parameters only")
         items = list(gen_func())
         if not items:
             logger.warning("Generator for %s yielded no items, skipping", path)

@@ -32,6 +32,8 @@ fastapi-freeze myapp.main:app -o dist
 fastapi-freeze myapp.main:app --strict --max-files 50000 -q
 ```
 
+`--max-files` (default 20,000, the Cloudflare Pages free-plan limit) stops a build that would write more HTML files than that.
+
 ## How it works
 
 1. **Introspect** -- reads your app's OpenAPI schema to discover HTML GET routes
@@ -55,27 +57,33 @@ Any other type (`str`, `float`, unbounded `int`) is considered infinite.
 
 ## URL generators (database-driven parameters)
 
-When your route parameters come from a database (e.g. product slugs, phone models), OpenAPI introspection can't discover the values — the route uses `str` and gets skipped as infinite. URL generators solve this:
+When a parameter's values come from data (e.g. product slugs in a database), its type is `str`, so OpenAPI cannot list the values and the route is skipped as infinite. A URL generator lists them instead. Mark the route with `@freeze_values`:
 
 ```python
-from fastapi_freeze import freeze
+from fastapi_freeze import freeze_values
 
-# Generator runs at freeze time — DB is connected via lifespan
 def product_slugs():
-    slugs = db.execute("SELECT slug FROM products").fetchall()
-    for row in slugs:
-        yield {"slug": row[0]}
+    # Runs at freeze time, after lifespan startup: the DB is connected
+    for (slug,) in db.execute("SELECT slug FROM products").fetchall():
+        yield {"slug": slug}
 
-freeze(app, output_dir="dist", url_generators={
-    "/product": product_slugs,
-})
+@app.get("/product", response_class=HTMLResponse)
+@freeze_values(product_slugs)  # pass the function; do not call it
+def product(slug: str):
+    ...
 ```
 
-Each generator is a callable returning an iterable of `dict[str, str]`. Each dict is one set of query params = one URL to freeze. Generators run inside the `TestClient` context (after lifespan), so the database and other startup resources are available.
+fastapi-freeze finds marked routes by itself, so the CLI needs no extra flag: `fastapi-freeze myapp.main:app`. `@freeze_values` works above or below `@app.get`.
 
-This is the fastapi-freeze equivalent of [Frozen-Flask's URL generators](https://frozen-flask.readthedocs.io/en/latest/#url-generators). The difference: Frozen-Flask requires explicit `@freezer.register_generator` registration. Here, generators are passed directly to `freeze()`.
+A generator is a callable returning an iterable of dicts. Each dict is one set of query params, which is one URL to freeze. Exactly those URLs are frozen. Generators supply query parameters only, not path parameters. Values must use only letters, digits, `_`, `.` and `-`.
 
-**Alternative: dynamic Enum.** If your data is available at import time (e.g. a CSV), you can build a dynamic `Enum` at module level instead. The Enum appears in the OpenAPI schema and fastapi-freeze enumerates it like any other Enum. URL generators are preferred when data requires lifespan initialization.
+A generator replaces discovery for its route: if the route also has other query parameters (an Enum, a bool), each dict must include them too. Generators get no dependency injection, so reach the database through module state or `app.state`. Use one endpoint function per route, because a second `@freeze_values` on the same function replaces the first.
+
+For a route you cannot decorate, pass the generator to `freeze()` instead: `freeze(app, url_generators={"/product": product_slugs})`. Giving one path a generator both ways is an error.
+
+This follows the same idea as [Frozen-Flask's URL generators](https://frozen-flask.readthedocs.io/en/latest/#url-generators) and Next.js's `generateStaticParams`: the function that lists the URLs is declared with the route.
+
+**Alternative: dynamic Enum.** If your data is available at import time (e.g. a CSV), you can build a dynamic `Enum` at module level instead. The Enum appears in the OpenAPI schema and fastapi-freeze enumerates it like any other Enum. Prefer `@freeze_values` when the data needs lifespan startup (e.g. a database).
 
 ```python
 import pandas as pd
@@ -89,7 +97,7 @@ ProductSlug = Enum("ProductSlug", {row["slug"]: row["slug"] for _, row in df.ite
 def product(slug: ProductSlug = Query(...)):
     ...
 
-# No url_generators needed — OpenAPI introspection discovers the Enum values
+# No generator needed: OpenAPI introspection discovers the Enum values
 freeze(app, output_dir="dist")
 ```
 

@@ -14,7 +14,11 @@ from starlette.routing import Mount
 from starlette.staticfiles import StaticFiles
 from starlette.testclient import TestClient
 
-from fastapi_freeze._introspect import discover_html_routes, resolve_generators
+from fastapi_freeze._introspect import (
+    discover_html_routes,
+    resolve_generators,
+    route_generators,
+)
 from fastapi_freeze._rewriter import SEP, fragment_subpath, generate_rewriter_script
 from fastapi_freeze._validate import validate_finite
 
@@ -83,7 +87,7 @@ def freeze(
     app: FastAPI,
     output_dir: str = "dist",
     static_dir: str | None = None,
-    max_files: int = 100_000,
+    max_files: int = 20_000,
     strict: bool = False,
     url_generators: dict[str, Callable[[], Iterable[dict[str, str]]]] | None = None,
 ) -> None:
@@ -101,8 +105,9 @@ def freeze(
         url_generators: Optional dict mapping route paths to generator functions.
             Each generator yields dicts of query params (one dict per URL to freeze).
             Generators run inside the TestClient context (after lifespan), so the
-            database and other startup resources are available. This is the
-            fastapi-freeze equivalent of Frozen-Flask's URL generators.
+            database and other startup resources are available. Prefer
+            marking the route with @freeze_values, which the CLI also finds;
+            use this for routes you cannot decorate.
     """
     out = Path(output_dir)
     if out.exists() and any(out.iterdir()) and not (out / MARKER).exists():
@@ -119,16 +124,22 @@ def freeze(
     (out / ".nojekyll").touch()
 
     # Discover routes from OpenAPI (infinite params skipped)
-    routes = discover_html_routes(app, strict=strict)
+    generators = route_generators(app)
+    if both := generators.keys() & (url_generators or {}).keys():
+        raise ValueError(
+            f"{sorted(both)} have a URL generator from both "
+            "freeze_values and url_generators"
+        )
+    generators |= url_generators or {}
+    routes = discover_html_routes(app, strict=strict, skip=generators)
 
     # Fetch all combinations — TestClient triggers lifespan (DB connects, etc.)
     files_written = 0
     with TestClient(app) as client:
         # Resolve URL generators after lifespan — DB and other resources available.
         # Same pattern as Frozen-Flask's @freezer.register_generator.
-        if url_generators:
-            gen_routes = resolve_generators(url_generators)
-            routes.extend(gen_routes)
+        if generators:
+            routes.extend(resolve_generators(generators))
 
         if not routes:
             raise ValueError("No HTML GET routes found in the app.")

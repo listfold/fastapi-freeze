@@ -5,6 +5,7 @@ from __future__ import annotations
 import enum
 from contextlib import asynccontextmanager
 
+import pytest
 from fastapi import FastAPI, Query
 from fastapi.responses import HTMLResponse
 
@@ -254,3 +255,53 @@ def test_generator_values_are_spelled_like_the_browser():
 
     routes = resolve_generators({"/x": lambda: [{"c": Color.red, "on": True, "n": 3}]})
     assert routes[0]["urls"] == [{"c": "red", "on": "true", "n": "3"}]
+
+
+# ── freeze_values decorator ──────────────────────────────────────────────────
+
+
+def _decorated_app(order: str):
+    from fastapi_freeze import freeze_values
+
+    app = FastAPI()
+    gen = freeze_values(lambda: [{"slug": "a"}, {"slug": "b"}])
+
+    def item(slug: str):
+        return f"<div>{slug}</div>"
+
+    if order == "below":  # @app.get above @freeze_values
+        app.get("/item", response_class=HTMLResponse)(gen(item))
+    else:  # @freeze_values above @app.get
+        gen(app.get("/item", response_class=HTMLResponse)(item))
+    return app
+
+
+@pytest.mark.parametrize("order", ["below", "above"])
+def test_decorated_route_is_frozen_even_in_strict_mode(order, tmp_path):
+    out = tmp_path / "dist"
+    freeze(_decorated_app(order), output_dir=str(out), strict=True)
+    assert sorted(p.name for p in (out / "_f" / "item").glob("*.html")) == [
+        "a.html",
+        "b.html",
+    ]
+
+
+def test_generator_given_twice_is_an_error(tmp_path):
+    with pytest.raises(ValueError, match="both freeze_values and url_generators"):
+        freeze(
+            _decorated_app("below"),
+            output_dir=str(tmp_path / "dist"),
+            url_generators={"/item": lambda: [{"slug": "c"}]},
+        )
+
+
+def test_freeze_values_needs_a_function():
+    from fastapi_freeze import freeze_values
+
+    with pytest.raises(TypeError, match="needs a function"):
+        freeze_values([{"slug": "a"}])
+
+
+def test_generator_on_path_param_route_is_an_error():
+    with pytest.raises(ValueError, match="query parameters only"):
+        resolve_generators({"/p/{slug}": lambda: [{"slug": "a"}]})

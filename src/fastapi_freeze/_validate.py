@@ -18,7 +18,7 @@ def _size(values) -> int:
     return len(values)
 
 
-def validate_finite(routes: list[dict], max_files: int = 100_000) -> int:
+def validate_finite(routes: list[dict], max_files: int = 20_000) -> int:
     """Return the total number of fragment files; raise if over max_files."""
     counts = {r["path"]: _cardinality(r) for r in routes}
     total = sum(counts.values())

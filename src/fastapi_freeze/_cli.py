@@ -32,8 +32,11 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument(
         "--max-files",
         type=int,
-        default=100_000,
-        help="Maximum allowed files (default: 100000)",
+        default=20_000,
+        help=(
+            "Maximum HTML files to write (default: 20000, the Cloudflare Pages "
+            "free-plan limit; static assets are not counted)"
+        ),
     )
     parser.add_argument(
         "--strict",
