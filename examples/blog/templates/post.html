@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+
+{% block title %}{{ post.title }} · fastapi-freeze blog{% endblock %}
+
+{% block content %}
+<article>
+    <h1>{{ post.title }}</h1>
+    <time datetime="{{ post.date }}">{{ post.date.day }} {{ post.date.strftime("%B %Y") }}</time>
+    {{ post.html | safe }}
+</article>
+<p><a href="{{ url_for('index').path }}">All posts</a></p>
+{% endblock %}

@@ -1,0 +1,55 @@
+# Freeze the example blog and publish it on this repo's GitHub Pages site.
+# Pull requests only build it: the --strict freeze fails on a skipped
+# route, a broken link or an error response.
+name: Example blog
+
+on:
+  push:
+    branches: [main]
+    paths: ["examples/blog/**", "src/**", "pyproject.toml", ".github/workflows/pages.yml"]
+  pull_request:
+    paths: ["examples/blog/**", "src/**", "pyproject.toml", ".github/workflows/pages.yml"]
+  workflow_dispatch:
+
+# The build runs the app's code, so it gets read access only.
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+      # Fails until Pages is enabled, so pull requests skip it
+      - id: pages
+        if: github.event_name != 'pull_request'
+        uses: actions/configure-pages@v6
+      # base_path is "/<repo>" for a project site, "" for a user site or a custom domain
+      - name: Freeze the blog
+        working-directory: examples/blog
+        env:
+          BASE_PATH: ${{ github.event_name == 'pull_request' && format('/{0}', github.event.repository.name) || steps.pages.outputs.base_path }}
+        run: uv run --locked fastapi-freeze main:app -o dist --strict --base-path "$BASE_PATH"
+      - if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: examples/blog/dist
+
+  deploy:
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    # One deploy at a time; let a running one finish.
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

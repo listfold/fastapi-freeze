@@ -1,0 +1,21 @@
+[project]
+name = "fastapi-freeze-blog"
+version = "0.1.0"
+description = "A small FastAPI + HTMX blog, frozen to a static site with fastapi-freeze"
+requires-python = ">=3.10"
+dependencies = [
+    "fastapi>=0.115",
+    "jinja2>=3.1",
+    "markdown>=3.6",
+    "fastapi-freeze",
+]
+
+[dependency-groups]
+dev = ["uvicorn>=0.30"]
+
+[tool.uv]
+package = false
+
+[tool.uv.sources]
+# This checkout of the library, so the example always matches it
+fastapi-freeze = { path = "../..", editable = true }

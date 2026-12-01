@@ -1,0 +1,20 @@
+{# Each control is a link to the next state; HTMX fetches it like any GET.
+   Without JavaScript, the href opens the bare list fragment: fine for a demo. #}
+<p class="order">
+    Order:
+    {% for o in ["newest", "oldest"] %}
+    <a href="{{ url_for('post_list', order=o).path }}"
+       hx-get="{{ url_for('post_list', order=o).path }}"
+       hx-target="#post-list"
+       {% if o == order %}aria-current="true"{% endif %}>{{ o }}</a>
+    {% endfor %}
+</p>
+<ul class="posts">
+    {% for post in posts %}
+    <li>
+        <a href="{{ url_for('post', slug=post.slug).path }}">{{ post.title }}</a>
+        <time datetime="{{ post.date }}">{{ post.date.day }} {{ post.date.strftime("%B %Y") }}</time>
+        <p>{{ post.summary }}</p>
+    </li>
+    {% endfor %}
+</ul>
