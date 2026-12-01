@@ -6,7 +6,7 @@ Now you can use your favorite full-stack framework as a static site generator.
 
 ### Quickstart
 
-Take a look at [the example blog](https://listfold.github.io/fastapi-freeze/): a FastAPI + HTMX app in [`examples/blog`](examples/blog/), frozen and published on GitHub Pages.
+Take a look at [the example blog](https://listfold.github.io/fastapi-freeze/): a FastAPI + HTMX app generated from the source at [`examples/blog`](examples/blog/).
 
 ## Install
 
