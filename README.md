@@ -4,9 +4,9 @@
 
 Now you can use your favorite full-stack framework as a static site generator.
 
-Because FastAPI, through [Pydantic](https://pydantic.dev/docs/validation/latest/get-started/), records each route handler's parameter types (`Literal`, `Enum`, `bool`, an `int` bounded with `ge` and `le`) as a finite set of values in the OpenAPI schema (see [Supported types](#supported-types)).
+Because FastAPI, through [Pydantic](https://pydantic.dev/docs/validation/latest/get-started/), records each route handler's parameter types (`Literal`, `Enum`, `bool`, an `int` bounded with `ge` and `le`) as a finite set of values in the OpenAPI schema (see [Supported types](#supported-types), and the example blog's [`Literal` route](examples/blog/main.py#L77-L81)).
 
-fastapi-freeze takes the Cartesian product of those sets for each route, so it can render the complete, finite set of HTML responses ahead of time, instead of crawling for URLs or listing them by hand. Where a type cannot give a finite set, the data can: a route `/posts/{title}/` takes `title: str`, which allows endless values, but only the titles in your data have a page. Mark the route with `@freeze_values` and a function that lists those titles at build time (see [URL generators](#url-generators-data-driven-parameters)).
+fastapi-freeze takes the Cartesian product of those sets for each route, so it can render the complete, finite set of HTML responses ahead of time, instead of crawling for URLs or listing them by hand. Where a type cannot give a finite set, the data can: a route `/posts/{title}/` takes `title: str`, which allows endless values, but only the titles in your data have a page. Mark the route with `@freeze_values` and a function that lists those titles at build time (see [URL generators](#url-generators-data-driven-parameters), and the example blog's [post route](examples/blog/main.py#L84-L95)).
 
 ### Wait isn't this just a cache?
 
@@ -92,11 +92,11 @@ Declare each route with a trailing slash (`/items/{color}/`). A static host serv
 | `Literal` | `size: Literal["sm", "md", "lg"]` | literal values |
 | Bounded `int` | `value: int = Path(ge=1, le=10)` | `1` through `10` |
 
-These are path parameters, e.g. `@app.get("/widget/{color}/{enabled}/")`. Any other type (`str`, `float`, unbounded `int`) is considered infinite, unless the route has `@freeze_values`. Values must use only letters, digits, `_`, `.` and `-`.
+These are path parameters, e.g. `@app.get("/widget/{color}/{enabled}/")`. The example blog's [`/list/{order}/` route](examples/blog/main.py#L63-L81) uses a `Literal`. Any other type (`str`, `float`, unbounded `int`) is considered infinite, unless the route has `@freeze_values`. Values must use only letters, digits, `_`, `.` and `-`.
 
 ## URL generators (data-driven parameters)
 
-When a path parameter's values come from data (e.g. post slugs), its type is `str`, so OpenAPI cannot list the values and the route is skipped as infinite. A URL generator lists them instead. Mark the route with `@freeze_values`. This is the post route of the [example blog](examples/blog/main.py):
+When a path parameter's values come from data (e.g. post slugs), its type is `str`, so OpenAPI cannot list the values and the route is skipped as infinite. A URL generator lists them instead. Mark the route with `@freeze_values`. This is the post route of the example blog: its [lifespan](examples/blog/main.py#L52-L57) and [`@freeze_values` route](examples/blog/main.py#L84-L95):
 
 ```python
 from fastapi_freeze import freeze_values
@@ -220,7 +220,7 @@ A GitHub Pages project site is served at `https://<user>.github.io/<repo>/`, so 
 fastapi-freeze myapp.main:app -o dist --base-path /my-repo
 ```
 
-fastapi-freeze then renders each page the way `uvicorn --root-path /my-repo` would. Build every link with `url_for(...).path`, never a hard-coded path:
+fastapi-freeze then renders each page the way `uvicorn --root-path /my-repo` would. Build every link with `url_for(...).path`, never a hard-coded path, as the example blog's [post list](examples/blog/templates/_list.html#L6-L15) and [stylesheet link](examples/blog/templates/base.html#L7) do:
 
 ```html
 <a href="{{ url_for('post', slug=post.slug).path }}">{{ post.title }}</a>
@@ -269,7 +269,7 @@ location @app {
 
 ## Examples
 
-- [Blog](examples/blog/): a FastAPI + HTMX blog with a `Literal` route swapped by HTMX, a `@freeze_values` route, and links that work under a subpath. GitHub Actions freezes it with `--strict` and publishes it at <https://listfold.github.io/fastapi-freeze/>.
+- [Blog](examples/blog/): a FastAPI + HTMX blog with a [`Literal` route](examples/blog/main.py#L77-L81) swapped by [HTMX](examples/blog/templates/_list.html#L6-L9), a [`@freeze_values` route](examples/blog/main.py#L84-L95), and [links that work under a subpath](examples/blog/templates/_list.html#L15). The [GitHub Actions workflow](.github/workflows/pages.yml) freezes it with `--strict` and publishes it at <https://listfold.github.io/fastapi-freeze/>.
 
 ## Prior art
 
