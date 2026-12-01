@@ -10,29 +10,35 @@ No Python process runs in production.
 
 The site has one landing page.
 Each product line (iPhones and MacBooks) has one page route and three fragment routes.
+Each route keeps its state in path parameters, and each route ends with `/`.
 
-| Route | Query parameters | Static files |
+| Route | Path parameters | Static files |
 |---|---|---|
 | `/` | none | 1 |
-| `/iphones`, `/macbooks` | none | 1 for each route |
-| `/<product>/viz/content` | `price_field` (3 values), `use_tco`, `pareto_only`, `color_by_year` | 24 for each product |
-| `/<product>/viz/table` | `price_field` (3 values), `use_tco`, `pareto_only`, `sort_by` (6 values), `sort_dir` (2 values) | 144 for each product |
-| `/<product>/viz/row` | `phone` (values from data) | 93 for iPhones, 186 for MacBooks |
+| `/iphones/`, `/macbooks/` | none | 1 for each route |
+| `/<product>/viz/content/{price_field}/{use_tco}/` | `price_field` (3 values), `use_tco` (2 values) | 6 for each product |
+| `/<product>/viz/table/{sort_by}/{sort_dir}/` | `sort_by` (5 values), `sort_dir` (2 values) | 10 for each product |
+| `/<product>/viz/row/{slug}/` | `slug` (values from data) | 93 for iPhones, 186 for MacBooks |
 
-fastapi-freeze writes 618 HTML files in about 11 seconds. With the static assets, `dist/` is about 19 MB.
+fastapi-freeze writes 314 HTML files in about 11 seconds. With the static assets, `dist/` is about 5 MB.
 This is far below the default limit of 20,000 files.
 The number of files for a route is the product of the number of values of its parameters.
 Thus each new parameter multiplies the number of files.
 
+Each URL is written to `<url path>/index.html`. For example, the file for `GET /iphones/viz/content/launch_price_usd/true/` is `iphones/viz/content/launch_price_usd/true/index.html`.
+The live app and the static site answer the same URL.
+Thus any HTTP client can get a fragment: a browser, HTMX, `fetch` or curl.
+
 If the number of files becomes too large, do these steps in this order:
 
-1. Keep each parameter whose values come from data on a route of its own. The `/viz/row` route does this.
-2. Do sort operations in the browser. For example, sort options alone multiply the files of each `/viz/table` route by 12.
-3. Freeze only the important part of the data, and let a FastAPI server answer the other requests. Refer to "CDN + origin fallback" in the [README](../README.md).
+1. Keep each parameter whose values come from data on a route of its own. The `/viz/row/{slug}/` route does this.
+2. Keep each parameter only on the routes that use it. The table does not use the price controls, so its route does not have them.
+3. Do sort operations in the browser. Sort options alone multiply the files of each `/viz/table/` route by 10.
+4. Freeze only the important part of the data, and let a FastAPI server answer the other requests. Refer to "CDN + origin fallback" in the [README](../README.md).
 
 ## How the app keeps each parameter finite
 
-fastapi-freeze must know all values of each query parameter.
+fastapi-freeze must know all values of each path parameter.
 The app uses three methods for this:
 
 1. A `Literal` type, for a fixed list of values:
@@ -41,18 +47,30 @@ The app uses three methods for this:
    PriceField = Literal["launch_price_usd", "current_new_price_usd", "refurb_price_avg_usd"]
    ```
 
-2. A `bool` type, for an on/off control:
+2. A `bool` type, for an on/off control. fastapi-freeze writes the values `true` and `false`:
 
    ```python
-   pareto_only: bool = Query(default=False)
+   use_tco: bool
    ```
 
 3. A URL generator, for a parameter whose values come from data.
-   The `/viz/row` route uses a URL generator for its `phone` parameter.
+   The `/viz/row/{slug}/` route uses a URL generator for its `slug` parameter.
+
+## How the controls make the URLs
+
+A static host ignores the query string.
+Thus a control must request the full path URL. It must not send a form or a query string.
+
+- **Sort links in the table.** The server renders each link with the URL of the next state, for example `/iphones/viz/table/model_year/desc/`. HTMX requests that URL.
+- **Price controls.** These controls are outside the fragment that HTMX replaces. Thus the server cannot render the next state into them. The Alpine store keeps the price and the TCO value. When one of them changes, the store makes the URL and calls `htmx.ajax`:
+
+  ```javascript
+  htmx.ajax("GET", `${BASE_PATH}/viz/content/${this.priceField}/${this.useTco}/`, "#content");
+  ```
 
 ## Parameters whose values come from data
 
-The `/viz/row` route has one parameter, `phone`, and its value is a slug, for example `iphone-15-pro-256gb`.
+The `/viz/row/{slug}/` route has one parameter, `slug`, for example `iphone-15-pro-256gb`.
 A slug is a string, so its type does not limit its values.
 Only the data knows which slugs exist.
 
@@ -84,16 +102,16 @@ Thus the app reads the data from one place only:
 
 ```python
 def row_slugs():
-    return [{"phone": _slugify(product.display_name(r))} for _, r in load(get_db()).iterrows()]
+    return [{"slug": _slugify(product.display_name(r))} for _, r in load(get_db()).iterrows()]
 
-@router.get(f"{base}/viz/row", response_class=HTMLResponse)
+@router.get(f"{base}/viz/row/{{slug}}/", response_class=HTMLResponse)
 @freeze_values(row_slugs)
-def viz_row(request: Request, db: Database = Depends(get_db), phone: str = Query()):
+def viz_row(request: Request, slug: str, db: Database = Depends(get_db)):
     ...
 ```
 
 A page view can leave out some data, for example items that have no price.
-If a slug identifies an item that the view leaves out, the `/viz/row` route returns an empty fragment.
+If a slug identifies an item that the view leaves out, the `/viz/row/{slug}/` route returns an empty fragment.
 
 ## Procedure: build and deploy the site
 

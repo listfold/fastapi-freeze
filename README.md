@@ -76,11 +76,12 @@ fastapi-freeze myapp.main:app --strict --max-files 50000 -q
 
 1. **Introspect** -- reads your app's OpenAPI schema to discover HTML GET routes
 2. **Generate** -- after startup, calls the URL generator of each route marked with `@freeze_values` (or listed in `url_generators=`)
-3. **Validate** -- checks every query parameter has a finite type (`bool`, `Enum`, `Literal`, bounded `int`) or a generator, and that the total stays within `max_files`
-4. **Enumerate** -- fetches every parameter combination (or exactly the generated URLs) via `TestClient`
-5. **Rewrite** -- injects a `<script>` into every full page that rewrites HTMX requests to static file paths
+3. **Validate** -- checks that every route has only path parameters, each with a finite type (`bool`, `Enum`, `Literal`, bounded `int`) or a generator, and that the total stays within `max_files`
+4. **Write** -- fetches every URL via `TestClient` and writes the response, unchanged, to `<url path>/index.html`
 
-Routes with infinite parameters (e.g. `q: str`) or path parameters (`/items/{id}`) are skipped with a warning, unless a generator covers them. Use `--strict` to fail instead.
+Routes with query parameters (a static host ignores the query string) or infinite path parameters (e.g. `slug: str` without a generator) are skipped with a warning. Use `--strict` to fail instead.
+
+Declare each route with a trailing slash (`/items/{color}/`). A static host serves `items/red/index.html` at `/items/red/`, so the live app and the static site then answer the same URL. fastapi-freeze warns about a route with parameters and no trailing slash.
 
 ## Supported types
 
@@ -89,14 +90,13 @@ Routes with infinite parameters (e.g. `q: str`) or path parameters (`/items/{id}
 | `bool` | `enabled: bool` | `true`, `false` |
 | `Enum` | `color: Color` | enum members |
 | `Literal` | `size: Literal["sm", "md", "lg"]` | literal values |
-| Bounded `int` | `value: int = Query(ge=1, le=10)` | `1` through `10` |
-| `Optional[T]` | `tag: Color \| None` | values of `T` (null skipped) |
+| Bounded `int` | `value: int = Path(ge=1, le=10)` | `1` through `10` |
 
-Any other type (`str`, `float`, unbounded `int`) is considered infinite, unless the route has `@freeze_values`.
+These are path parameters, e.g. `@app.get("/widget/{color}/{enabled}/")`. Any other type (`str`, `float`, unbounded `int`) is considered infinite, unless the route has `@freeze_values`. Values must use only letters, digits, `_`, `.` and `-`.
 
 ## URL generators (database-driven parameters)
 
-When a parameter's values come from data (e.g. product slugs in a database), its type is `str`, so OpenAPI cannot list the values and the route is skipped as infinite. A URL generator lists them instead. Mark the route with `@freeze_values`:
+When a path parameter's values come from data (e.g. product slugs in a database), its type is `str`, so OpenAPI cannot list the values and the route is skipped as infinite. A URL generator lists them instead. Mark the route with `@freeze_values`:
 
 ```python
 from fastapi_freeze import freeze_values
@@ -106,7 +106,7 @@ def product_slugs():
     for (slug,) in db.execute("SELECT slug FROM products").fetchall():
         yield {"slug": slug}
 
-@app.get("/product", response_class=HTMLResponse)
+@app.get("/product/{slug}/", response_class=HTMLResponse)
 @freeze_values(product_slugs)  # pass the function; do not call it
 def product(slug: str):
     ...
@@ -114,11 +114,11 @@ def product(slug: str):
 
 fastapi-freeze finds marked routes by itself, so the CLI needs no extra flag: `fastapi-freeze myapp.main:app`. `@freeze_values` works above or below `@app.get`.
 
-A generator is a callable returning an iterable of dicts. Each dict is one set of query params, which is one URL to freeze. Exactly those URLs are frozen. Generators supply query parameters only, not path parameters. Values must use only letters, digits, `_`, `.` and `-`.
+A generator is a callable returning an iterable of dicts. Each dict holds the route's path parameters for one URL to freeze, and its keys must equal those parameters. Exactly those URLs are frozen. Values must use only letters, digits, `_`, `.` and `-`.
 
-A generator replaces discovery for its route: if the route also has other query parameters (an Enum, a bool), each dict must include them too. Generators get no dependency injection, so reach the database through module state or `app.state`. Use one endpoint function per route, because a second `@freeze_values` on the same function replaces the first.
+A generator replaces discovery for its route: if the route also has other path parameters (an Enum, a bool), each dict must include them too. Generators get no dependency injection, so reach the database through module state or `app.state`. Use one endpoint function per route, because a second `@freeze_values` on the same function replaces the first.
 
-For a route you cannot decorate, pass the generator to `freeze()` instead: `freeze(app, url_generators={"/product": product_slugs})`. Giving one path a generator both ways is an error.
+For a route you cannot decorate, pass the generator to `freeze()` instead: `freeze(app, url_generators={"/product/{slug}/": product_slugs})`. Giving one path a generator both ways is an error.
 
 This follows the same idea as [Frozen-Flask's URL generators](https://frozen-flask.readthedocs.io/en/latest/#url-generators) and Next.js's `generateStaticParams`: the function that lists the URLs is declared with the route.
 
@@ -132,8 +132,8 @@ from enum import Enum
 df = pd.read_csv("products.csv")
 ProductSlug = Enum("ProductSlug", {row["slug"]: row["slug"] for _, row in df.iterrows()}, type=str)
 
-@app.get("/product", response_class=HTMLResponse)
-def product(slug: ProductSlug = Query(...)):
+@app.get("/product/{slug}/", response_class=HTMLResponse)
+def product(slug: ProductSlug):
     ...
 
 # No generator needed: OpenAPI introspection discovers the Enum values
@@ -142,24 +142,23 @@ freeze(app, output_dir="dist")
 
 ## Partial freeze
 
-Apps with a mix of finite and infinite routes work out of the box. Finite routes are pre-rendered; infinite routes are skipped and served dynamically by your FastAPI server. The generated rewriter script only intercepts routes it knows about -- unknown routes pass through to the origin.
+Apps with a mix of finite and infinite routes work out of the box. Finite routes are pre-rendered; skipped routes are served dynamically by your FastAPI server (see [Deployment](#deployment)).
 
 ```
 $ fastapi-freeze myapp:app -o dist
-Skipping /search: Parameter 'q' has infinite type (schema: {'type': 'string', 'title': 'Q'}). Use Literal, Enum, bool or a bounded int, or list its values with @freeze_values.
-  /widget  -> 18 files in _f/widget/
-  /slider  -> 10 files in _f/slider/
-  /optional  -> 3 files in _f/optional/
-  /  -> index.html
+Skipping /search: Query parameter 'q' cannot be frozen: a static host ignores the query string. Make it a path parameter.
+  /  -> 1 files
+  /widget/{color}/{enabled}/{size}/  -> 18 files
+  /slider/{value}/  -> 10 files
 
-Done: 32 HTML files written to dist/
+Done: 29 HTML files written to dist/
 ```
 
 ## Local development
 
 ### Preview the frozen site
 
-The generated `dist/` uses absolute paths (`/iphones`, not `./iphones`), so opening `index.html` directly in a browser won't work — links will resolve against `file:///`. Use a local HTTP server instead:
+The generated `dist/` uses absolute paths (`/iphones/`, not `./iphones/`), so opening `index.html` directly in a browser won't work — links will resolve against `file:///`. Use a local HTTP server instead:
 
 ```bash
 # with uv (no install needed)
@@ -193,15 +192,29 @@ serve: freeze
 
 ## Deployment
 
-### Fully static (GitHub Pages, Netlify, S3)
+### Fully static (GitHub Pages, Netlify, Cloudflare Pages, S3)
 
-If all your routes are finite, the output is a complete static site. No server needed.
+If all your routes are finite, the output is a complete static site. No server needed. The host only needs to serve `<path>/index.html` at `<path>/`, which every common static host does.
+
+**S3** has two endpoints:
+- The **website endpoint** (static website hosting, index document `index.html`) works as is.
+- The **REST endpoint**, used by CloudFront in front of a private bucket, looks up exact object keys. CloudFront's default root object fixes `/` only. Add a CloudFront Function (viewer request) that serves `index.html` for each URL that ends in `/`:
+
+  ```javascript
+  function handler(event) {
+    var request = event.request;
+    if (request.uri.endsWith("/")) request.uri += "index.html";
+    return request;
+  }
+  ```
 
 ### CDN + origin fallback
 
+The frozen URLs are the app's own URLs, so a fallback is ordinary path routing:
+
 ```
-Client -> CDN -> [frozen route?] -> static file (/_f/...)
-                 [dynamic route?] -> origin FastAPI server
+Client -> CDN -> [file exists?] -> static file (<path>/index.html)
+                 [no file?]     -> origin FastAPI server, same URL
 ```
 
 ### Self-hosted (nginx)
@@ -217,7 +230,7 @@ location @app {
 
 ## Examples
 
-- [Pareto Party](examples/paretoparty.md): a site with two product lines, written as 618 static HTML files.
+- [Pareto Party](examples/paretoparty.md): a site with two product lines, written as 314 static HTML files.
 
 ## Guide
 
