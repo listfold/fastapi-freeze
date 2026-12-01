@@ -22,20 +22,21 @@ For example take a look at [paretoparty.com](https://paretoparty.com), it's buil
 
 There are some details in that earlier answer that need some explaining and will help guide how you factor a FastAPI codebase to be "freezeable".
 
-- We're assuming you have a [REST](https://htmx.org/essays/rest-explained/) API (in the truest sense - one that responds with HTML) Furthermore we generally assume you're using [HTMX](https://htmx.org/) to manage those HTML fragments on the client side, although it isn't a fixed requirement.
-  
-- We're assuming responses from the API are finite... what it means here is... this won't work if there are a lot (more than say 20,000) of dynamically generated HTML fragments flying around, so if you're making a spreadsheet app this isn't a good fit.
-  - With diligent constraining of the types in the data models of your app you can get a finite OpenAPI spec (think preferring `enum` over `str`). [Supported types](#supported-types).
-  - Where that way of thinking isn't possible (like maybe you really need the title of your blog posts to be used as the request param for the 'get-blog-post' route) fastapi-freeze supports a `@freeze_values` decorator. [URL Generators](url-generators) explains this more fully.
-    - Conceptually, what you are doing here is:
-      1. For a route, that takes potentially infinite request params (e.g. a `str`)
-      2. Produce all possible *valid* (where *valid* is a request for which data exists) request parameters
-         - usually by literally making a `SELECT_ALL` against the database and returning an iterable - i.e. finite dict of params
-      3. So that fastapi-freeze can generate the matching HTML for each element in the finite dict.
- 
-- Note, JSON can be in-lined in HTML, you can always also 'eject' in the sense of moving the rendering of some more data-intensive views onto the client.
+- You must have a [REST](https://htmx.org/essays/rest-explained/) API (in the truest sense - one that responds with HTML). Only routes that respond to `GET` and declare an HTML response (e.g. `response_class=HTMLResponse`) are freezeable.
 
-- Note, exclusively `GET` HTTP requests are eligible for freezing.
+- State lives in the URL path, not the query string. A static host looks files up by path and ignores `?query`, so fastapi-freeze freezes path parameters (`/posts/{author}/{title_slug}/`) and skips routes with query parameters, with a warning.
+
+- Responses from the API must be finite. `fastapi-freeze` won't work if there are a lot of dynamically generated HTML fragments flying around (more than about 20,000 in total, the default `max_files` limit, which you can raise), so if you're making a spreadsheet app this isn't a good fit.
+  - With diligent constraining of the types in the data models of your app you can get a finite OpenAPI spec (think preferring `enum` over `str`). See [Supported types](#supported-types).
+  - Where that way of thinking isn't possible (like maybe you really need the title of your blog posts in the path of the 'get-blog-post' route) fastapi-freeze supports a `@freeze_values` decorator. [URL generators](#url-generators-database-driven-parameters) explains this more fully.
+    - Conceptually, for a route whose path parameter could take infinitely many values (e.g. a `str`):
+      1. You write a function that lists every value for which data exists, usually with a `SELECT` over the database.
+      2. It returns an iterable of dicts, one dict of path parameters for each URL to freeze.
+      3. fastapi-freeze calls it after the app's lifespan startup, so the database is ready, and freezes exactly those URLs.
+
+- HTML can carry JSON, so you can also move the rendering of data-heavy views to the client, one view at a time. Put the data in a `<script type="application/json">` block, or better, in a static `.json` file that is fetched once. Client-side sorting and filtering also take those parameters out of the URL, so they no longer multiply the number of frozen files.
+
+- `fastapi-freeze` compiles the catalog of static HTML fragments into a directory tree that mirrors the app's URL paths. For example, the route `/blog/posts/{author}/{title_slug}/` becomes files such as `blog/posts/iain/hello-world/index.html`. A static host serves that file for `GET /blog/posts/iain/hello-world/`, the same URL the live app answers. So any HTTP client works with the fragments: a browser, `fetch`, HTMX, React, curl, or a crawler.
 
 ## Install
 
