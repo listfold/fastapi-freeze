@@ -16,15 +16,16 @@ def test_discovers_html_routes_only(app):
     assert "/" in paths
 
 
-def test_skips_infinite_routes_by_default(app):
-    routes = discover_html_routes(app)
-    paths = [r["path"] for r in routes]
-    # /search has q: str which is infinite — should be skipped
-    assert "/search" not in paths
+def test_skips_query_and_infinite_routes_by_default(app, caplog):
+    paths = [r["path"] for r in discover_html_routes(app)]
+    assert "/search" not in paths  # query parameter
+    assert "/items/{slug}/" not in paths  # str path parameter
+    assert "Query parameter 'q'" in caplog.text
+    assert "infinite type" in caplog.text
 
 
-def test_strict_mode_raises_on_infinite(app):
-    with pytest.raises(ValueError, match="infinite type"):
+def test_strict_mode_raises(app):
+    with pytest.raises(ValueError, match="infinite type|Query parameter"):
         discover_html_routes(app, strict=True)
 
 
@@ -36,7 +37,7 @@ def test_index_has_empty_params(app):
 
 def test_correct_param_extraction(app):
     routes = discover_html_routes(app)
-    widget = next(r for r in routes if r["path"] == "/widget")
+    widget = next(r for r in routes if r["path"] == "/widget/{color}/{enabled}/{size}/")
     param_names = [p["name"] for p in widget["params"]]
     assert "color" in param_names
     assert "enabled" in param_names
@@ -46,4 +47,4 @@ def test_correct_param_extraction(app):
 def test_discovers_all_finite_routes(app):
     routes = discover_html_routes(app)
     paths = sorted(r["path"] for r in routes)
-    assert paths == ["/", "/optional", "/slider", "/widget"]
+    assert paths == ["/", "/slider/{value}/", "/widget/{color}/{enabled}/{size}/"]

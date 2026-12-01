@@ -9,6 +9,7 @@ from typing import Any
 
 from fastapi import FastAPI
 from fastapi.routing import APIRoute
+from starlette.routing import compile_path
 
 logger = logging.getLogger("fastapi_freeze")
 
@@ -20,12 +21,12 @@ UrlGen = Callable[[], Iterable[dict[str, Any]]]
 def freeze_values(gen: UrlGen) -> Callable:
     """Mark a route with the function that lists the URLs to freeze for it.
 
-    Use it when a query parameter's values come from data (e.g. slugs in a
-    database), so its type cannot list them. `gen` returns one dict of query
+    Use it when a path parameter's values come from data (e.g. slugs in a
+    database), so its type cannot list them. `gen` returns one dict of path
     params per URL. It runs after the app's lifespan startup, so the
     database is available; pass the function itself, do not call it.
 
-        @app.get("/item", response_class=HTMLResponse)
+        @app.get("/item/{slug}/", response_class=HTMLResponse)
         @freeze_values(lambda: [{"slug": s} for s in all_slugs()])
         def item(slug: str): ...
     """
@@ -43,10 +44,17 @@ def freeze_values(gen: UrlGen) -> Callable:
 def route_generators(app: FastAPI) -> dict[str, UrlGen]:
     """Path -> generator for every GET route marked with freeze_values."""
     return {
-        r.path: getattr(r.endpoint, _MARK)
+        # path_format, like OpenAPI: "/x/{n}" for a route declared "/x/{n:int}"
+        r.path_format: getattr(r.endpoint, _MARK)
         for r in app.routes
         if isinstance(r, APIRoute) and "GET" in r.methods and hasattr(r.endpoint, _MARK)
     }
+
+
+def query_params(app: FastAPI, path: str) -> list[str]:
+    """Names of the query parameters of a GET route, by its OpenAPI path."""
+    op = app.openapi().get("paths", {}).get(path, {}).get("get", {})
+    return [p["name"] for p in op.get("parameters", []) if p.get("in") == "query"]
 
 
 def discover_html_routes(
@@ -54,10 +62,11 @@ def discover_html_routes(
 ) -> list[dict[str, Any]]:
     """Return a list of HTML GET routes with their parameter metadata.
 
-    Each entry: {path, params: [{name, values, default}, ...]}
+    Each entry: {path, params: [{name, values}, ...]}
 
-    If strict=False (default), routes with infinite parameters are
-    skipped with a warning. If strict=True, they raise ValueError.
+    If strict=False (default), routes with query parameters or infinite
+    path parameters are skipped with a warning. If strict=True, they raise
+    ValueError.
     Paths in `skip` (those covered by a URL generator) are left out.
     """
     skip = set(skip)
@@ -92,12 +101,15 @@ def discover_html_routes(
 
 
 def _extract_params(operation: dict, spec: dict) -> list[dict[str, Any]]:
-    """Extract query parameters and their finite value sets from an operation."""
+    """Extract path parameters and their finite value sets from an operation."""
     params = []
     for p in operation.get("parameters", []):
-        if p.get("in") == "path":
-            raise ValueError(f"Path parameter '{p['name']}' is not supported.")
-        if p.get("in") != "query":
+        if p.get("in") == "query":
+            raise ValueError(
+                f"Query parameter '{p['name']}' cannot be frozen: a static host "
+                "ignores the query string. Make it a path parameter."
+            )
+        if p.get("in") != "path":
             continue
         schema = _resolve_schema(p.get("schema", {}), spec)
         name = p["name"]
@@ -108,8 +120,7 @@ def _extract_params(operation: dict, spec: dict) -> list[dict[str, Any]]:
                 "Use Literal, Enum, bool or a bounded int, or list its values "
                 "with @freeze_values."
             )
-        default = schema.get("default")
-        params.append({"name": name, "values": values, "default": default})
+        params.append({"name": name, "values": values})
     return params
 
 
@@ -157,8 +168,8 @@ def _finite_values(schema: dict) -> list[str] | range | None:
     return None
 
 
-def _as_query_value(v: Any) -> str:
-    """Spell a value the way it appears in a browser's query string."""
+def _as_path_value(v: Any) -> str:
+    """Spell a value the way FastAPI parses it in a path segment."""
     if isinstance(v, bool):
         return str(v).lower()
     if isinstance(v, Enum):
@@ -171,10 +182,9 @@ def resolve_generators(
 ) -> list[dict[str, Any]]:
     """Call URL generator functions and convert to route dicts.
 
-    Each generator yields dicts of query params — one dict per URL to freeze.
-    Exactly those URLs are frozen (duplicates dropped); they are kept in
-    route["urls"]. route["params"] lists the keys in the first item's order,
-    which is the order the rewriter script joins values in.
+    Each generator yields dicts of path params, one dict per URL to freeze.
+    Each dict's keys must equal the route's path parameters. Exactly those
+    URLs are frozen (duplicates dropped); they are kept in route["urls"].
 
     This is the fastapi-freeze equivalent of Frozen-Flask's URL generators.
     Generators run at freeze time (inside the TestClient context), so the
@@ -182,26 +192,29 @@ def resolve_generators(
     """
     routes: list[dict[str, Any]] = []
     for path, gen_func in url_generators.items():
-        if "{" in path:
-            raise ValueError(f"{path}: URL generators supply query parameters only")
+        keys = list(compile_path(path)[2])
+        if not keys:
+            raise ValueError(
+                f"{path} has no path parameters; URL generators supply path "
+                "parameter values only."
+            )
         items = list(gen_func())
         if not items:
             logger.warning("Generator for %s yielded no items, skipping", path)
             continue
-        keys = list(items[0])
         urls: list[dict[str, str]] = []
         seen: set[tuple[str, ...]] = set()
         for item in items:
             if set(item) != set(keys):
                 raise ValueError(
                     f"Generator for {path} yielded keys {sorted(item)}; "
-                    f"expected {sorted(keys)} like its first item."
+                    f"expected its path parameters {sorted(keys)}."
                 )
-            url = {k: _as_query_value(item[k]) for k in keys}
+            url = {k: _as_path_value(item[k]) for k in keys}
             if tuple(url.values()) not in seen:
                 seen.add(tuple(url.values()))
                 urls.append(url)
-        params = [{"name": k, "default": None} for k in keys]
+        params = [{"name": k} for k in keys]
         routes.append({"path": path, "params": params, "urls": urls})
         logger.info("  Generator: %s -> %d URLs", path, len(urls))
     return routes

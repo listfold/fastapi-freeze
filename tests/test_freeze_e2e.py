@@ -5,98 +5,101 @@ from __future__ import annotations
 from typing import Literal
 
 import pytest
-from fastapi import FastAPI, Query
-from fastapi.responses import HTMLResponse
+from fastapi import FastAPI, Path
+from fastapi.responses import HTMLResponse, RedirectResponse
 
 from fastapi_freeze import freeze
+
+
+def _page():
+    return "<html><body>x</body></html>"
 
 
 def test_produces_correct_file_count(app, tmp_path):
     out = tmp_path / "dist"
     freeze(app, output_dir=str(out))
-    html_files = list(out.rglob("*.html"))
-    assert len(html_files) == 32
+    # / + widget 3·2·3 + slider 10
+    assert len(list(out.rglob("*.html"))) == 29
 
 
-def test_index_has_rewriter(app, tmp_path):
+def test_each_url_is_written_at_its_path(app, tmp_path):
     out = tmp_path / "dist"
     freeze(app, output_dir=str(out))
-    index = (out / "index.html").read_text()
-    assert "htmx:configRequest" in index
-    assert "<script>" in index
-
-
-def test_fragment_files_exist(app, tmp_path):
-    out = tmp_path / "dist"
-    freeze(app, output_dir=str(out))
-    # Check widget fragments
-    widget_dir = out / "_f" / "widget"
-    assert widget_dir.exists()
-    assert len(list(widget_dir.glob("*.html"))) == 18
-    # Check slider fragments
-    slider_dir = out / "_f" / "slider"
-    assert slider_dir.exists()
-    assert len(list(slider_dir.glob("*.html"))) == 10
-
-
-def test_fragment_content_correct(app, tmp_path):
-    out = tmp_path / "dist"
-    freeze(app, output_dir=str(out))
-    content = (out / "_f" / "widget" / "red~true~sm.html").read_text()
-    assert "red" in content
+    assert (
+        out / "index.html"
+    ).read_text() == "<html><body><h1>Index</h1></body></html>"
+    widget = out / "widget" / "red" / "true" / "sm" / "index.html"
+    assert widget.read_text() == "<div>red True sm</div>"  # byte-identical, no script
+    assert (out / "slider" / "10" / "index.html").read_text() == "<div>value=10</div>"
+    assert not (out / "_f").exists()
 
 
 def test_raises_on_empty_app(empty_app, tmp_path):
-    out = tmp_path / "dist"
     with pytest.raises(ValueError, match="No HTML GET routes"):
-        freeze(empty_app, output_dir=str(out))
+        freeze(empty_app, output_dir=str(tmp_path / "dist"))
 
 
 def test_raises_on_max_exceeded(app, tmp_path):
-    out = tmp_path / "dist"
     with pytest.raises(ValueError, match="exceeds max"):
-        freeze(app, output_dir=str(out), max_files=5)
+        freeze(app, output_dir=str(tmp_path / "dist"), max_files=5)
 
 
-def test_skips_search_gracefully(app, tmp_path):
+def test_query_and_infinite_routes_are_skipped(app, tmp_path, caplog):
     out = tmp_path / "dist"
     freeze(app, output_dir=str(out))
-    # /search should not generate any fragment directory
-    search_dir = out / "_f" / "search"
-    assert not search_dir.exists()
+    assert not (out / "search").exists()
+    assert not (out / "items").exists()
+    assert "Query parameter 'q'" in caplog.text
 
 
-def test_strict_mode_fails_on_infinite(app, tmp_path):
+def test_route_with_path_and_query_params_is_skipped(tmp_path):
+    app = FastAPI()
+
+    @app.get("/", response_class=HTMLResponse)
+    def index():
+        return _page()
+
+    @app.get("/p/{mode}/", response_class=HTMLResponse)
+    def p(mode: Literal["a", "b"], sort: Literal["x", "y"] = "x"):
+        return mode + sort
+
     out = tmp_path / "dist"
-    with pytest.raises(ValueError, match="infinite type"):
+    freeze(app, output_dir=str(out))
+    assert not (out / "p").exists()
+    with pytest.raises(ValueError, match="Query parameter 'sort'"):
         freeze(app, output_dir=str(out), strict=True)
 
 
 def test_nested_routes_same_leaf_do_not_collide(tmp_path):
-    nested_app = FastAPI()
+    app = FastAPI()
 
-    @nested_app.get("/", response_class=HTMLResponse)
-    def index():
-        return "<html><body><a href='/a'>a</a><a href='/b'>b</a></body></html>"
+    @app.get("/a/viz/{mode}/", response_class=HTMLResponse)
+    def a(mode: Literal["x", "y"]):
+        return f"a:{mode}"
 
-    @nested_app.get("/a/viz/content", response_class=HTMLResponse)
-    def a_content(mode: Literal["x", "y"] = "x"):
-        return f"<div>a:{mode}</div>"
-
-    @nested_app.get("/b/viz/content", response_class=HTMLResponse)
-    def b_content(mode: Literal["x", "y"] = "x"):
-        return f"<div>b:{mode}</div>"
+    @app.get("/b/viz/{mode}/", response_class=HTMLResponse)
+    def b(mode: Literal["x", "y"]):
+        return f"b:{mode}"
 
     out = tmp_path / "dist"
-    freeze(nested_app, output_dir=str(out))
+    freeze(app, output_dir=str(out))
+    assert (out / "a" / "viz" / "x" / "index.html").read_text() == "a:x"
+    assert (out / "b" / "viz" / "x" / "index.html").read_text() == "b:x"
 
-    a_file = out / "_f" / "a" / "viz" / "content" / "x.html"
-    b_file = out / "_f" / "b" / "viz" / "content" / "x.html"
-    assert a_file.read_text() == "<div>a:x</div>"
-    assert b_file.read_text() == "<div>b:x</div>"
-    index_html = (out / "index.html").read_text()
-    assert '"/_f/a/viz/content/"' in index_html
-    assert '"/_f/b/viz/content/"' in index_html
+
+def test_two_routes_writing_one_file_is_an_error(tmp_path):
+    app = FastAPI()
+
+    @app.get("/about/", response_class=HTMLResponse)
+    def about():
+        return "about"
+
+    @app.get("/{page}/", response_class=HTMLResponse)
+    def page(page: Literal["about", "faq"]):
+        return page
+
+    with pytest.raises(ValueError, match="output file already exists"):
+        freeze(app, output_dir=str(tmp_path / "dist"))
 
 
 def test_refuses_to_delete_a_foreign_directory(finite_app, tmp_path):
@@ -114,57 +117,28 @@ def test_rebuilds_its_own_output_directory(finite_app, tmp_path):
     assert not (out / "stale.html").exists()
 
 
-def test_values_containing_the_separator_do_not_collide(tmp_path):
+@pytest.mark.parametrize("value", ["..", ".", "a/b", "", "a%2F", "a b"])
+def test_unsafe_value_is_rejected(value, tmp_path):
     app = FastAPI()
 
-    @app.get("/f", response_class=HTMLResponse)
-    def f(x: Literal["a_b", "a"] = "a", y: Literal["c", "b_c"] = "c"):
-        return f"{x}|{y}"
-
-    out = tmp_path / "dist"
-    freeze(app, output_dir=str(out))
-    assert len(list((out / "_f" / "f").glob("*.html"))) == 4
-
-
-def test_unsafe_value_is_rejected(tmp_path):
-    app = FastAPI()
-
-    @app.get("/g", response_class=HTMLResponse)
+    @app.get("/g/{s}/", response_class=HTMLResponse)
     def g(s: str):
         return s
 
-    with pytest.raises(ValueError, match="cannot be a file name"):
-        freeze(
-            app,
-            output_dir=str(tmp_path / "dist"),
-            url_generators={"/g": lambda: [{"s": "../../escaped"}]},
-        )
-    assert not (tmp_path / "dist" / "escaped.html").exists()
-
-
-def test_path_params_are_skipped_or_strict(tmp_path):
-    app = FastAPI()
-
-    @app.get("/", response_class=HTMLResponse)
-    def index():
-        return "<html><body>x</body></html>"
-
-    @app.get("/p/{slug}", response_class=HTMLResponse)
-    def p(slug: str):
-        return slug
-
     out = tmp_path / "dist"
-    freeze(app, output_dir=str(out))
-    assert not (out / "_f" / "p").exists()
-    with pytest.raises(ValueError, match="Path parameter"):
-        freeze(app, output_dir=str(out), strict=True)
+    with pytest.raises(ValueError, match="cannot be a path segment"):
+        freeze(
+            app, output_dir=str(out), url_generators={"/g/{s}/": lambda: [{"s": value}]}
+        )
+    # ".." would have written over the root index.html
+    assert not (out / "index.html").exists()
 
 
 def test_huge_int_range_fails_fast(tmp_path):
     app = FastAPI()
 
-    @app.get("/n", response_class=HTMLResponse)
-    def n(v: int = Query(1, ge=0, le=10**19)):
+    @app.get("/n/{v}/", response_class=HTMLResponse)
+    def n(v: int = Path(ge=0, le=10**19)):
         return "n"
 
     with pytest.raises(ValueError, match="exceeds max"):
@@ -176,48 +150,55 @@ def test_empty_int_range_is_skipped(tmp_path):
 
     @app.get("/", response_class=HTMLResponse)
     def index():
-        return "<html><body>x</body></html>"
+        return _page()
 
-    @app.get("/n", response_class=HTMLResponse)
-    def n(v: int = Query(5, ge=5, le=1)):
+    @app.get("/n/{v}/", response_class=HTMLResponse)
+    def n(v: int = Path(ge=5, le=1)):
         return "n"
 
     out = tmp_path / "dist"
     freeze(app, output_dir=str(out))
-    assert not (out / "_f" / "n").exists()
+    assert not (out / "n").exists()
 
 
-def test_script_goes_before_uppercase_body(tmp_path):
+def test_warns_about_a_missing_trailing_slash(tmp_path, caplog):
     app = FastAPI()
 
-    @app.get("/", response_class=HTMLResponse)
-    def index():
-        return "<!DOCTYPE html><HTML><BODY>x</BODY></HTML>"
+    @app.get("/about", response_class=HTMLResponse)
+    def about():
+        return _page()
+
+    @app.get("/x/{a}", response_class=HTMLResponse)
+    def x(a: bool):
+        return str(a)
+
+    @app.get("/y/{a}/", response_class=HTMLResponse)
+    def y(a: bool):
+        return str(a)
 
     out = tmp_path / "dist"
     freeze(app, output_dir=str(out))
-    html = (out / "index.html").read_text()
-    assert html.count("htmx:configRequest") == 1
-    assert html.index("htmx:configRequest") < html.index("</BODY>")
+    assert "/x/{a} has no trailing slash" in caplog.text
+    assert "/y/{a}/ has no" not in caplog.text
+    assert "/about has no" not in caplog.text
+    assert (out / "x" / "false" / "index.html").read_text() == "False"
 
 
-def test_output_works_on_github_pages(tmp_path):
+def test_a_redirect_fails_the_build(tmp_path):
     app = FastAPI()
 
-    @app.get("/", response_class=HTMLResponse)
-    def index():
-        return "<html><body>x</body></html>"
+    @app.get("/old/{a}/", response_class=HTMLResponse)
+    def old(a: bool):
+        return RedirectResponse("/")
 
-    @app.get("/nav", response_class=HTMLResponse)
-    def nav():
-        return "<nav>n</nav>"
+    with pytest.raises(Exception, match="307"):
+        freeze(app, output_dir=str(tmp_path / "dist"))
 
+
+def test_output_works_on_github_pages(finite_app, tmp_path):
     out = tmp_path / "dist"
-    freeze(app, output_dir=str(out))
+    freeze(finite_app, output_dir=str(out))
     assert (out / ".nojekyll").exists()
-    # No dotfile fragment: Jekyll and some hosts do not serve dotfiles
-    assert (out / "_f" / "nav" / "index.html").read_text() == "<nav>n</nav>"
-    assert "(key || 'index')" in (out / "index.html").read_text()
 
 
 def test_copies_every_static_mount(tmp_path):
@@ -231,59 +212,11 @@ def test_copies_every_static_mount(tmp_path):
 
     @app.get("/", response_class=HTMLResponse)
     def index():
-        return "<html><body>x</body></html>"
+        return _page()
 
     out = tmp_path / "dist"
     freeze(app, output_dir=str(out))
     assert (out / "assets" / "app.css").read_text() == "body{}"
-
-
-def test_warns_when_full_page_has_no_default(tmp_path, caplog):
-    app = FastAPI()
-
-    @app.get("/page", response_class=HTMLResponse)
-    def page(mode: Literal["a", "b"]):
-        return f"<html><body>{mode}</body></html>"
-
-    freeze(app, output_dir=str(tmp_path / "dist"))
-    assert "no page/index.html written" in caplog.text
-
-
-def test_script_placement_survives_non_ascii(tmp_path):
-    app = FastAPI()
-
-    @app.get("/", response_class=HTMLResponse)
-    def index():
-        return "<html><body>İİİİ text</BODY></html>"
-
-    out = tmp_path / "dist"
-    freeze(app, output_dir=str(out))
-    html = (out / "index.html").read_text()
-    assert "İİİİ text<script>" in html
-    assert html.endswith("</script>\n</BODY></html>")
-
-
-def test_plain_pages_are_not_rewritten_to_fragments(tmp_path):
-    app = FastAPI()
-
-    @app.get("/", response_class=HTMLResponse)
-    def index():
-        return "<html><body>home</body></html>"
-
-    @app.get("/about", response_class=HTMLResponse)
-    def about():
-        return "<html><body>about</body></html>"
-
-    @app.get("/nav", response_class=HTMLResponse)
-    def nav():
-        return "<nav>n</nav>"
-
-    out = tmp_path / "dist"
-    freeze(app, output_dir=str(out))
-    script = (out / "index.html").read_text()
-    assert '"/about"' not in script  # served at about/index.html as is
-    assert '"/nav"' in script  # fragment: rewritten to _f/nav/index.html
-    assert (out / "about" / "index.html").exists()
 
 
 def test_library_does_not_configure_logging(finite_app, tmp_path):

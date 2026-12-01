@@ -6,7 +6,7 @@ import enum
 from typing import Literal
 
 import pytest
-from fastapi import FastAPI, Query
+from fastapi import FastAPI, Path
 from fastapi.responses import HTMLResponse, JSONResponse
 
 
@@ -23,7 +23,7 @@ def create_test_app() -> FastAPI:
     def index():
         return "<html><body><h1>Index</h1></body></html>"
 
-    @app.get("/widget", response_class=HTMLResponse)
+    @app.get("/widget/{color}/{enabled}/{size}/", response_class=HTMLResponse)
     def widget(
         color: Color,
         enabled: bool,
@@ -31,13 +31,13 @@ def create_test_app() -> FastAPI:
     ):
         return f"<div>{color.value} {enabled} {size}</div>"
 
-    @app.get("/slider", response_class=HTMLResponse)
-    def slider(value: int = Query(ge=1, le=10)):
+    @app.get("/slider/{value}/", response_class=HTMLResponse)
+    def slider(value: int = Path(ge=1, le=10)):
         return f"<div>value={value}</div>"
 
-    @app.get("/optional", response_class=HTMLResponse)
-    def optional(tag: Color | None = None):
-        return f"<div>tag={tag}</div>"
+    @app.get("/items/{slug}/", response_class=HTMLResponse)
+    def item(slug: str):
+        return f"<div>item={slug}</div>"
 
     @app.get("/search", response_class=HTMLResponse)
     def search(q: str):
@@ -57,14 +57,14 @@ def app():
 
 @pytest.fixture
 def finite_app():
-    """App with only finite routes (no /search)."""
+    """App with only frozen routes: no query or infinite parameters."""
     app = FastAPI()
 
     @app.get("/", response_class=HTMLResponse)
     def index():
         return "<html><body><h1>Index</h1></body></html>"
 
-    @app.get("/widget", response_class=HTMLResponse)
+    @app.get("/widget/{color}/{enabled}/{size}/", response_class=HTMLResponse)
     def widget(
         color: Color,
         enabled: bool,

@@ -5,7 +5,7 @@ import types
 from typing import Literal
 
 import pytest
-from fastapi import FastAPI, Query
+from fastapi import FastAPI, Path
 from fastapi.responses import HTMLResponse, JSONResponse
 
 from fastapi_freeze._cli import main
@@ -25,17 +25,13 @@ def _create_test_app():
     def index():
         return "<html><body><h1>Index</h1></body></html>"
 
-    @app.get("/widget", response_class=HTMLResponse)
+    @app.get("/widget/{color}/{enabled}/{size}/", response_class=HTMLResponse)
     def widget(color: _Color, enabled: bool, size: Literal["sm", "md", "lg"]):
         return f"<div>{color.value} {enabled} {size}</div>"
 
-    @app.get("/slider", response_class=HTMLResponse)
-    def slider(value: int = Query(ge=1, le=10)):
+    @app.get("/slider/{value}/", response_class=HTMLResponse)
+    def slider(value: int = Path(ge=1, le=10)):
         return f"<div>value={value}</div>"
-
-    @app.get("/optional", response_class=HTMLResponse)
-    def optional(tag: _Color | None = None):
-        return f"<div>tag={tag}</div>"
 
     @app.get("/search", response_class=HTMLResponse)
     def search(q: str):
@@ -90,7 +86,7 @@ def test_strict_flag(monkeypatch, tmp_path):
     fake = _make_fake_import("app")
     monkeypatch.setattr("importlib.import_module", fake)
     out = tmp_path / "dist"
-    with pytest.raises(ValueError, match="infinite type"):
+    with pytest.raises(ValueError, match="Query parameter"):
         main(["mymodule", "-o", str(out), "-q", "--strict"])
 
 

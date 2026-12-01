@@ -1,4 +1,4 @@
-"""fastapi-freeze: Pre-render a finite FastAPI+HTMX app into a static site."""
+"""fastapi-freeze: Freeze a finite FastAPI app into a static site."""
 
 from fastapi_freeze._core import freeze
 from fastapi_freeze._introspect import freeze_values

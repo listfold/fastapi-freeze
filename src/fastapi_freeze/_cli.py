@@ -12,7 +12,7 @@ import sys
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
         prog="fastapi-freeze",
-        description="Pre-render a finite FastAPI+HTMX app into a static site.",
+        description="Freeze a finite FastAPI app into a static site.",
     )
     parser.add_argument(
         "app",
@@ -41,7 +41,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument(
         "--strict",
         action="store_true",
-        help="Fail if any HTML route has infinite params",
+        help="Fail if any HTML route has query or infinite params",
     )
     parser.add_argument(
         "-q",

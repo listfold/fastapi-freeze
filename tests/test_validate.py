@@ -11,8 +11,8 @@ from fastapi_freeze._validate import validate_finite
 def test_returns_correct_total(app):
     routes = discover_html_routes(app)
     total = validate_finite(routes)
-    # / = 1, /widget = 3*2*3 = 18, /slider = 10, /optional = 3 → total = 32
-    assert total == 32
+    # / = 1, /widget = 3*2*3 = 18, /slider = 10 → total = 29
+    assert total == 29
 
 
 def test_raises_on_exceeding_max_files(app):

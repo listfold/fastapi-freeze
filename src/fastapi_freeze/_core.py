@@ -10,30 +10,28 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 
 from fastapi import FastAPI
-from starlette.routing import Mount
+from starlette.routing import Mount, compile_path
 from starlette.staticfiles import StaticFiles
 from starlette.testclient import TestClient
 
 from fastapi_freeze._introspect import (
     discover_html_routes,
+    query_params,
     resolve_generators,
     route_generators,
 )
-from fastapi_freeze._rewriter import SEP, fragment_subpath, generate_rewriter_script
 from fastapi_freeze._validate import validate_finite
 
 logger = logging.getLogger("fastapi_freeze")
 
 # Written into every output dir; only dirs holding it may be deleted on rebuild.
 MARKER = ".fastapi-freeze"
-# Query values become file names and URL path segments. SEP is excluded, so
-# two different value tuples can never produce the same file name.
+# Path values become directory names, so no "/", "%" or other URL syntax.
 _SAFE_VALUE = re.compile(r"[A-Za-z0-9_.-]+")
-_BODY_END = re.compile(r"</body\s*>", re.IGNORECASE)
 
 
 def _combos(route: dict) -> list[dict[str, str]]:
-    """Every query dict to fetch for a route, values as strings."""
+    """Every path-parameter dict to fetch for a route, values as strings."""
     if "urls" in route:  # from a URL generator: exactly the URLs it yielded
         return route["urls"]
     names = [p["name"] for p in route["params"]]
@@ -43,14 +41,16 @@ def _combos(route: dict) -> list[dict[str, str]]:
     ]
 
 
-def _inject(html: str, script: str) -> str:
-    """Put the script before the last </body>, any case; else at the end."""
-    # Search the original string: lower() can change its length (e.g. "İ").
-    ends = list(_BODY_END.finditer(html))
-    if not ends:
-        return html + script
-    i = ends[-1].start()
-    return html[:i] + script + "\n" + html[i:]
+def _url(path: str, values: dict[str, str]) -> str:
+    """Fill a route path's parameters, refusing values that are not one segment."""
+    for name, value in values.items():
+        # "." and ".." pass the allowlist but would walk up the output tree
+        if not _SAFE_VALUE.fullmatch(value) or set(value) == {"."}:
+            raise ValueError(
+                f"{path}: value {value!r} of '{name}' cannot be a path segment. "
+                "Use only letters, digits, '_', '.' and '-', and not '.' or '..'."
+            )
+    return path.format(**values)
 
 
 def _static_mounts(app: FastAPI) -> dict[str, str]:
@@ -67,22 +67,6 @@ def _static_mounts(app: FastAPI) -> dict[str, str]:
     return mounts
 
 
-def _filename(path: str, query: dict[str, str]) -> str:
-    for name, value in query.items():
-        if not _SAFE_VALUE.fullmatch(value):
-            raise ValueError(
-                f"{path}: value {value!r} of '{name}' cannot be a file name. "
-                "Use only letters, digits, '_', '.' and '-'."
-            )
-    return SEP.join(query.values()) + ".html"
-
-
-def _is_full_page(html: str) -> bool:
-    """Detect whether a response is a full HTML page vs an HTMX fragment."""
-    lower = html[:500].lower()
-    return "<!doctype" in lower or "<html" in lower or "<body" in lower
-
-
 def freeze(
     app: FastAPI,
     output_dir: str = "dist",
@@ -91,7 +75,10 @@ def freeze(
     strict: bool = False,
     url_generators: dict[str, Callable[[], Iterable[dict[str, str]]]] | None = None,
 ) -> None:
-    """Freeze a FastAPI+HTMX app into a static site.
+    """Freeze a FastAPI app's HTML GET routes into a static site.
+
+    Each URL is written to <url path>/index.html, so a static host serves
+    it at the same URL as the live app. Only path parameters are frozen.
 
     Progress is logged at INFO to the "fastapi_freeze" logger; configure
     logging to see it (the CLI does).
@@ -103,7 +90,7 @@ def freeze(
         max_files: Maximum allowed files before refusing to build.
         strict: If True, fail on routes with infinite params.
         url_generators: Optional dict mapping route paths to generator functions.
-            Each generator yields dicts of query params (one dict per URL to freeze).
+            Each generator yields dicts of path params (one dict per URL to freeze).
             Generators run inside the TestClient context (after lifespan), so the
             database and other startup resources are available. Prefer
             marking the route with @freeze_values, which the CLI also finds;
@@ -120,23 +107,33 @@ def freeze(
         shutil.rmtree(out)
     out.mkdir(parents=True)
     (out / MARKER).touch()
-    # GitHub Pages runs Jekyll, which would drop the _f/ directory.
+    # GitHub Pages runs Jekyll, which drops paths that start with "_".
     (out / ".nojekyll").touch()
 
-    # Discover routes from OpenAPI (infinite params skipped)
+    # Discover routes from OpenAPI (query and infinite params skipped)
     generators = route_generators(app)
-    if both := generators.keys() & (url_generators or {}).keys():
+    # Same spelling as OpenAPI and route_generators: "/x/{n}" for "/x/{n:int}"
+    given = {compile_path(p)[1]: g for p, g in (url_generators or {}).items()}
+    if both := generators.keys() & given.keys():
         raise ValueError(
             f"{sorted(both)} have a URL generator from both "
             "freeze_values and url_generators"
         )
-    generators |= url_generators or {}
+    generators |= given
+    for path in list(generators):
+        if names := query_params(app, path):
+            # An optional one would be frozen silently at its default
+            msg = f"Skipping {path}: query parameters {names} cannot be frozen"
+            if strict:
+                raise ValueError(msg)
+            logger.warning(msg)
+            del generators[path]
     routes = discover_html_routes(app, strict=strict, skip=generators)
 
-    # Fetch all combinations — TestClient triggers lifespan (DB connects, etc.)
+    # Fetch every URL. TestClient runs the lifespan (DB connects, etc.)
     files_written = 0
     with TestClient(app) as client:
-        # Resolve URL generators after lifespan — DB and other resources available.
+        # Resolve URL generators after lifespan, so the DB is available.
         # Same pattern as Frozen-Flask's @freezer.register_generator.
         if generators:
             routes.extend(resolve_generators(generators))
@@ -145,83 +142,35 @@ def freeze(
             raise ValueError("No HTML GET routes found in the app.")
 
         total_expected = validate_finite(routes, max_files=max_files)
-        # Full pages are written after the loop, once the rewriter is known.
-        pages: dict[str, str] = {}
-        plain_pages: set[str] = set()  # full pages with no params: not rewritten
         for route in routes:
             path = route["path"]
-            params = route["params"]
-
-            # Routes with no params: fetch once, detect full page vs fragment
-            if not params:
-                resp = client.get(path)
-                resp.raise_for_status()
-
-                if _is_full_page(resp.text):
-                    pages[path] = resp.text
-                    plain_pages.add(path)
-                else:
-                    # Fragment route with no params
-                    segment = fragment_subpath(path) or "index"
-                    frag_dir = out / "_f" / segment
-                    frag_dir.mkdir(parents=True, exist_ok=True)
-                    (frag_dir / "index.html").write_text(resp.text)
-                    files_written += 1
-                    logger.info("  %s  -> _f/%s/index.html", path, segment)
-                continue
-
-            # Routes with params: check if full page, write index.html if so
+            if route["params"] and not path.endswith("/"):
+                logger.warning(
+                    "%s has no trailing slash: a static host serves its files at "
+                    "<url>/, so declare it as %s/ to keep live and static URLs equal",
+                    path,
+                    path,
+                )
             combos = _combos(route)
             if not combos:
                 logger.warning("Skipping %s: a parameter has no values", path)
                 continue
-            resp = client.get(path, params=combos[0])
-            if _is_full_page(resp.text):
-                # Full-page route with params: write default-params version
-                # as {path}/index.html for direct browser navigation
-                default_resp = client.get(path)
-                if not default_resp.is_success:
-                    logger.warning(
-                        "  %s without parameters returned %d; no %s/index.html written",
-                        path,
-                        default_resp.status_code,
-                        path.lstrip("/"),
-                    )
-                else:
-                    pages[path] = default_resp.text
-
-            # Write all param combinations to _f/
-            segment = fragment_subpath(path)
-            frag_dir = out / "_f" / segment
-            frag_dir.mkdir(parents=True, exist_ok=True)
-
-            defaults = {p["name"]: p.get("default") for p in params}
-            for combo in combos:
-                filename = _filename(path, combo)
-                # Match browser behavior: an unchecked checkbox is omitted
-                query = {
-                    k: v
-                    for k, v in combo.items()
-                    if not (defaults.get(k) is False and v == "false")
-                }
-                resp = client.get(path, params=query)
+            for values in combos:
+                url = _url(path, values)
+                # Not followed: a redirect would put its target's HTML under
+                # the wrong path. raise_for_status() raises on 3xx too.
+                resp = client.get(url, follow_redirects=False)
                 resp.raise_for_status()
-                (frag_dir / filename).write_text(resp.text)
+                dest = out / url.strip("/") / "index.html"
+                if dest.exists():
+                    raise ValueError(
+                        f"{url}: output file already exists (two routes, or "
+                        "values that differ only in case on a case-insensitive disk)"
+                    )
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_text(resp.text)
                 files_written += 1
-
-            logger.info("  %s  -> %d files in _f/%s/", path, len(combos), segment)
-
-    # A plain page is served at its own path, so HTMX requests to it must
-    # not be rewritten to _f/.
-    rewriter = generate_rewriter_script(
-        [r for r in routes if r["path"] not in plain_pages]
-    )
-    for path, html in pages.items():
-        page_dir = out / path.strip("/")
-        page_dir.mkdir(parents=True, exist_ok=True)
-        (page_dir / "index.html").write_text(_inject(html, rewriter))
-        files_written += 1
-        logger.info("  %s  -> %s", path, (page_dir / "index.html").relative_to(out))
+            logger.info("  %s  -> %d files", path, len(combos))
 
     # Copy static assets
     mounts = {"static": static_dir} if static_dir else _static_mounts(app)
@@ -233,12 +182,11 @@ def freeze(
         static_count = sum(1 for f in dest.rglob("*") if f.is_file())
         logger.info("  %s/  -> %d files", rel, static_count)
 
-    # Completeness check — full-page routes with params produce an extra
-    # index.html beyond the _f/ fragments, so files_written >= total_expected.
-    if files_written < total_expected:
+    # Completeness check: one file for each enumerated URL
+    if files_written != total_expected:
         raise RuntimeError(
             f"Completeness check failed: wrote {files_written} files, "
-            f"expected at least {total_expected}"
+            f"expected {total_expected}"
         )
 
     logger.info("\nDone: %d HTML files written to %s/", files_written, out)

@@ -6,7 +6,7 @@ import enum
 from contextlib import asynccontextmanager
 
 import pytest
-from fastapi import FastAPI, Query
+from fastapi import FastAPI
 from fastapi.responses import HTMLResponse
 
 from fastapi_freeze import freeze
@@ -27,10 +27,10 @@ def test_single_param_generator():
         yield {"slug": "item-b"}
         yield {"slug": "item-c"}
 
-    routes = resolve_generators({"/items": gen})
+    routes = resolve_generators({"/items/{slug}/": gen})
     assert len(routes) == 1
-    assert routes[0]["path"] == "/items"
-    assert routes[0]["params"] == [{"name": "slug", "default": None}]
+    assert routes[0]["path"] == "/items/{slug}/"
+    assert routes[0]["params"] == [{"name": "slug"}]
     assert routes[0]["urls"] == [
         {"slug": "item-a"},
         {"slug": "item-b"},
@@ -44,8 +44,7 @@ def test_multi_param_generator():
         yield {"color": "blue", "size": "lg"}
         yield {"color": "red", "size": "lg"}
 
-    routes = resolve_generators({"/product": gen})
-    assert len(routes) == 1
+    routes = resolve_generators({"/product/{color}/{size}/": gen})
     # Exactly the yielded URLs, not every mix of colors and sizes
     assert routes[0]["urls"] == [
         {"color": "red", "size": "sm"},
@@ -60,79 +59,76 @@ def test_deduplicates_values():
         yield {"tag": "a"}
         yield {"tag": "b"}
 
-    routes = resolve_generators({"/tags": gen})
+    routes = resolve_generators({"/tags/{tag}/": gen})
     assert routes[0]["urls"] == [{"tag": "a"}, {"tag": "b"}]
 
 
 def test_empty_generator_skipped():
-    def gen():
-        return iter([])
-
-    routes = resolve_generators({"/empty": gen})
-    assert routes == []
+    assert resolve_generators({"/empty/{x}/": lambda: iter([])}) == []
 
 
-def test_multiple_generators():
-    def gen_a():
-        yield {"id": "1"}
-        yield {"id": "2"}
+@pytest.mark.parametrize(
+    "items",
+    [
+        [{"a": "1"}],  # missing b
+        [{"a": "1", "b": "2", "c": "3"}],  # extra c
+        [{"a": "1", "b": "2"}, {"a": "1"}],  # a later item differs
+    ],
+)
+def test_keys_must_equal_the_path_params(items):
+    with pytest.raises(ValueError, match="expected its path parameters"):
+        resolve_generators({"/x/{a}/{b}/": lambda: items})
 
-    def gen_b():
-        yield {"name": "foo"}
 
-    routes = resolve_generators({"/a": gen_a, "/b": gen_b})
-    assert len(routes) == 2
-    paths = {r["path"] for r in routes}
-    assert paths == {"/a", "/b"}
+def test_generator_on_route_without_path_params_is_an_error():
+    with pytest.raises(ValueError, match="no path parameters"):
+        resolve_generators({"/item": lambda: [{"slug": "a"}]})
+
+
+def test_generator_values_are_spelled_like_fastapi_parses_them():
+    class Color(str, enum.Enum):
+        red = "red"
+
+    routes = resolve_generators(
+        {"/x/{c}/{on}/{n}/": lambda: [{"c": Color.red, "on": True, "n": 3}]}
+    )
+    assert routes[0]["urls"] == [{"c": "red", "on": "true", "n": "3"}]
 
 
 # ── Integration tests with freeze ────────────────────────────────────────────
 
 
 def _make_app_with_str_param():
-    """App with a str param route (infinite — skipped by OpenAPI introspection)."""
+    """App with a str path param (infinite: skipped by OpenAPI introspection)."""
     app = FastAPI()
 
     @app.get("/", response_class=HTMLResponse)
     def index():
         return "<html><body><h1>Index</h1></body></html>"
 
-    @app.get("/item", response_class=HTMLResponse)
-    def item(slug: str = Query()):
+    @app.get("/item/{slug}/", response_class=HTMLResponse)
+    def item(slug: str):
         return f"<div>item={slug}</div>"
 
     return app
 
 
 def test_generator_freezes_str_param_route(tmp_path):
-    app = _make_app_with_str_param()
     out = tmp_path / "dist"
-
-    def gen():
-        yield {"slug": "alpha"}
-        yield {"slug": "beta"}
-
     freeze(
-        app,
+        _make_app_with_str_param(),
         output_dir=str(out),
-        url_generators={"/item": gen},
+        url_generators={"/item/{slug}/": lambda: [{"slug": "alpha"}, {"slug": "beta"}]},
     )
-
-    # Index file exists
     assert (out / "index.html").exists()
-
-    # Generator route files exist
-    frag_dir = out / "_f" / "item"
-    assert (frag_dir / "alpha.html").exists()
-    assert (frag_dir / "beta.html").exists()
-
-    # Content is correct
-    assert "item=alpha" in (frag_dir / "alpha.html").read_text()
-    assert "item=beta" in (frag_dir / "beta.html").read_text()
+    assert (
+        out / "item" / "alpha" / "index.html"
+    ).read_text() == "<div>item=alpha</div>"
+    assert (out / "item" / "beta" / "index.html").read_text() == "<div>item=beta</div>"
 
 
 def test_generator_runs_after_lifespan(tmp_path):
-    """Verify generators run inside TestClient context (after lifespan)."""
+    """Generators run inside the TestClient context, after lifespan startup."""
     lifespan_data = {}
 
     @asynccontextmanager
@@ -143,90 +139,49 @@ def test_generator_runs_after_lifespan(tmp_path):
 
     app = FastAPI(lifespan=lifespan)
 
-    @app.get("/", response_class=HTMLResponse)
-    def index():
-        return "<html><body><h1>Index</h1></body></html>"
-
-    @app.get("/item", response_class=HTMLResponse)
-    def item(slug: str = Query()):
+    @app.get("/item/{slug}/", response_class=HTMLResponse)
+    def item(slug: str):
         return f"<div>{slug}</div>"
 
-    generator_saw_lifespan = {}
+    seen = {}
 
     def gen():
-        # This runs inside TestClient context — lifespan should be active
-        generator_saw_lifespan["started"] = lifespan_data.get("started", False)
+        seen["started"] = lifespan_data.get("started", False)
         yield {"slug": "test"}
 
     freeze(
-        app,
-        output_dir=str(tmp_path / "dist"),
-        url_generators={"/item": gen},
+        app, output_dir=str(tmp_path / "dist"), url_generators={"/item/{slug}/": gen}
     )
-
-    assert generator_saw_lifespan["started"] is True
-
-
-def test_generator_route_in_rewriter(tmp_path):
-    app = _make_app_with_str_param()
-    out = tmp_path / "dist"
-
-    def gen():
-        yield {"slug": "alpha"}
-
-    freeze(
-        app,
-        output_dir=str(out),
-        url_generators={"/item": gen},
-    )
-
-    # Rewriter script should include the generator route
-    index_html = (out / "index.html").read_text()
-    assert "/item" in index_html
-    assert "slug" in index_html
+    assert seen["started"] is True
 
 
 def test_generator_combined_with_openapi_routes(tmp_path):
-    """Generator routes coexist with OpenAPI-discovered routes."""
     app = FastAPI()
 
-    @app.get("/", response_class=HTMLResponse)
-    def index():
-        return "<html><body><h1>Index</h1></body></html>"
-
-    @app.get("/widget", response_class=HTMLResponse)
+    @app.get("/widget/{size}/", response_class=HTMLResponse)
     def widget(size: Size):
         return f"<div>size={size.value}</div>"
 
-    @app.get("/item", response_class=HTMLResponse)
-    def item(slug: str = Query()):
+    @app.get("/item/{slug}/", response_class=HTMLResponse)
+    def item(slug: str):
         return f"<div>item={slug}</div>"
 
     out = tmp_path / "dist"
-
-    def gen():
-        yield {"slug": "one"}
-        yield {"slug": "two"}
-
     freeze(
         app,
         output_dir=str(out),
-        url_generators={"/item": gen},
+        url_generators={"/item/{slug}/": lambda: [{"slug": "one"}, {"slug": "two"}]},
     )
-
-    # OpenAPI route files
-    assert (out / "_f" / "widget" / "sm.html").exists()
-    assert (out / "_f" / "widget" / "lg.html").exists()
-
-    # Generator route files
-    assert (out / "_f" / "item" / "one.html").exists()
-    assert (out / "_f" / "item" / "two.html").exists()
+    assert (out / "widget" / "sm" / "index.html").exists()
+    assert (out / "widget" / "lg" / "index.html").exists()
+    assert (out / "item" / "one" / "index.html").exists()
+    assert (out / "item" / "two" / "index.html").exists()
 
 
 def test_generator_freezes_only_yielded_urls(tmp_path):
     app = FastAPI()
 
-    @app.get("/item", response_class=HTMLResponse)
+    @app.get("/item/{cat}/{id}/", response_class=HTMLResponse)
     def item(cat: str, id: str):
         if (cat, id) not in {("phones", "1"), ("laptops", "2")}:
             from fastapi import HTTPException
@@ -239,28 +194,20 @@ def test_generator_freezes_only_yielded_urls(tmp_path):
         app,
         output_dir=str(out),
         url_generators={
-            "/item": lambda: [
+            "/item/{cat}/{id}/": lambda: [
                 {"cat": "phones", "id": "1"},
                 {"cat": "laptops", "id": "2"},
             ]
         },
     )
-    files = sorted(p.name for p in (out / "_f" / "item").glob("*.html"))
-    assert files == ["laptops~2.html", "phones~1.html"]
-
-
-def test_generator_values_are_spelled_like_the_browser():
-    class Color(str, enum.Enum):
-        red = "red"
-
-    routes = resolve_generators({"/x": lambda: [{"c": Color.red, "on": True, "n": 3}]})
-    assert routes[0]["urls"] == [{"c": "red", "on": "true", "n": "3"}]
+    files = sorted(str(p.relative_to(out)) for p in out.rglob("index.html"))
+    assert files == ["item/laptops/2/index.html", "item/phones/1/index.html"]
 
 
 # ── freeze_values decorator ──────────────────────────────────────────────────
 
 
-def _decorated_app(order: str):
+def _decorated_app(order: str, path: str = "/item/{slug}/"):
     from fastapi_freeze import freeze_values
 
     app = FastAPI()
@@ -270,9 +217,9 @@ def _decorated_app(order: str):
         return f"<div>{slug}</div>"
 
     if order == "below":  # @app.get above @freeze_values
-        app.get("/item", response_class=HTMLResponse)(gen(item))
+        app.get(path, response_class=HTMLResponse)(gen(item))
     else:  # @freeze_values above @app.get
-        gen(app.get("/item", response_class=HTMLResponse)(item))
+        gen(app.get(path, response_class=HTMLResponse)(item))
     return app
 
 
@@ -280,10 +227,16 @@ def _decorated_app(order: str):
 def test_decorated_route_is_frozen_even_in_strict_mode(order, tmp_path):
     out = tmp_path / "dist"
     freeze(_decorated_app(order), output_dir=str(out), strict=True)
-    assert sorted(p.name for p in (out / "_f" / "item").glob("*.html")) == [
-        "a.html",
-        "b.html",
-    ]
+    assert sorted(p.parent.name for p in out.rglob("index.html")) == ["a", "b"]
+
+
+def test_decorated_route_with_a_convertor_is_found(tmp_path):
+    # Starlette's r.path is "/item/{slug:str}/", OpenAPI's is "/item/{slug}/"
+    out = tmp_path / "dist"
+    freeze(
+        _decorated_app("below", "/item/{slug:str}/"), output_dir=str(out), strict=True
+    )
+    assert (out / "item" / "a" / "index.html").exists()
 
 
 def test_generator_given_twice_is_an_error(tmp_path):
@@ -291,7 +244,7 @@ def test_generator_given_twice_is_an_error(tmp_path):
         freeze(
             _decorated_app("below"),
             output_dir=str(tmp_path / "dist"),
-            url_generators={"/item": lambda: [{"slug": "c"}]},
+            url_generators={"/item/{slug}/": lambda: [{"slug": "c"}]},
         )
 
 
@@ -302,6 +255,34 @@ def test_freeze_values_needs_a_function():
         freeze_values([{"slug": "a"}])
 
 
-def test_generator_on_path_param_route_is_an_error():
-    with pytest.raises(ValueError, match="query parameters only"):
-        resolve_generators({"/p/{slug}": lambda: [{"slug": "a"}]})
+def test_url_generator_path_with_a_convertor(tmp_path):
+    app = FastAPI()
+
+    @app.get("/x/{n:int}/", response_class=HTMLResponse)
+    def f(n: int):
+        return str(n)
+
+    out = tmp_path / "dist"
+    gens = {"/x/{n:int}/": lambda: [{"n": 1}]}
+    freeze(app, output_dir=str(out), url_generators=gens, strict=True)
+    assert (out / "x" / "1" / "index.html").read_text() == "1"
+
+
+def test_generator_route_with_a_query_param_is_skipped(tmp_path, caplog):
+    app = FastAPI()
+
+    @app.get("/", response_class=HTMLResponse)
+    def index():
+        return "<html><body>x</body></html>"
+
+    @app.get("/item/{slug}/", response_class=HTMLResponse)
+    def item(slug: str, sort: str = "a"):
+        return slug + sort
+
+    out = tmp_path / "dist"
+    gens = {"/item/{slug}/": lambda: [{"slug": "a"}]}
+    freeze(app, output_dir=str(out), url_generators=gens)
+    assert not (out / "item").exists()
+    assert "query parameters ['sort']" in caplog.text
+    with pytest.raises(ValueError, match="query parameters"):
+        freeze(app, output_dir=str(out), url_generators=gens, strict=True)
