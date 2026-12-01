@@ -25,6 +25,7 @@ There are some details in that earlier answer that need some explaining and will
 - You must have a [REST](https://htmx.org/essays/rest-explained/) API (in the truest sense - one that responds with HTML). Only routes that respond to `GET` and declare an HTML response (e.g. `response_class=HTMLResponse`) are freezeable.
 
 - State lives in the URL path, not the query string. A static host looks files up by path and ignores `?query`, so fastapi-freeze freezes path parameters (`/posts/{author}/{title_slug}/`) and skips routes with query parameters, with a warning.
+  - `fastapi-freeze` compiles the catalog of static HTML fragments into a directory tree that mirrors the app's URL paths. For example, the route `/blog/posts/{author}/{title_slug}/` becomes a static file `blog/posts/iain/hello-world/index.html`. A static host serves that file for `GET /blog/posts/iain/hello-world/`. So any HTTP GET request and therefore any client works with the fragments: a browser, `fetch`, HTMX, React, curl, or a crawler etc. (we like using [HTMX](https://htmx.org).
 
 - Responses from the API must be finite. `fastapi-freeze` won't work if there are a lot of dynamically generated HTML fragments flying around (more than about 20,000 in total, the default `max_files` limit, which you can raise), so if you're making a spreadsheet app this isn't a good fit.
   - With diligent constraining of the types in the data models of your app you can get a finite OpenAPI spec (think preferring `enum` over `str`). See [Supported types](#supported-types).
@@ -35,8 +36,6 @@ There are some details in that earlier answer that need some explaining and will
       3. fastapi-freeze calls it after the app's lifespan startup, so the database is ready, and freezes exactly those URLs.
 
 - HTML can carry JSON, so you can also move the rendering of data-heavy views to the client, one view at a time. Put the data in a `<script type="application/json">` block, or better, in a static `.json` file that is fetched once. Client-side sorting and filtering also take those parameters out of the URL, so they no longer multiply the number of frozen files.
-
-- `fastapi-freeze` compiles the catalog of static HTML fragments into a directory tree that mirrors the app's URL paths. For example, the route `/blog/posts/{author}/{title_slug}/` becomes files such as `blog/posts/iain/hello-world/index.html`. A static host serves that file for `GET /blog/posts/iain/hello-world/`, the same URL the live app answers. So any HTTP client works with the fragments: a browser, `fetch`, HTMX, React, curl, or a crawler.
 
 ## Install
 
