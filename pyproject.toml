@@ -25,7 +25,7 @@ dependencies = [
 fastapi-freeze = "fastapi_freeze._cli:main"
 
 [project.urls]
-Repository = "https://github.com/iainland/fastapi-freeze"
+Repository = "https://github.com/listfold/fastapi-freeze"
 
 [build-system]
 requires = ["hatchling"]

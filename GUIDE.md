@@ -2,7 +2,7 @@
 
 ## What this document is
 
-A guide for developers evaluating whether their FastAPI app is a good fit for fastapi-freeze. Based on the patterns that make [paretoparty](https://github.com/listfold/paretoparty) work as a fully static site — a 3D interactive visualization with sorting, filtering, and real-time Pareto analysis, all served from static files with zero backend.
+A guide for developers evaluating whether their FastAPI app is a good fit for fastapi-freeze. Based on the patterns that make [paretoparty](https://paretoparty.com) work as a fully static site — a 3D interactive visualization with sorting, filtering, and real-time Pareto analysis, all served from static files with zero backend.
 
 ---
 

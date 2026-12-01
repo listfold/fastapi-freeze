@@ -16,7 +16,7 @@ With [HTMX](https://htmx.org/) we are not confined to monolithic HTML pages eith
 
 Furthermore, with an exhaustive catalog of HTML fragments, "serving" your site becomes a matter of putting all those fragments in object storage/browser-storage/wherever rather than hosting a long running server process. Or if you're a fan of hybrid vigor, a bit of both... (~~wait, isn't that a cache...~~ that's enough from you, *ed.*).
 
-For example take a look at [paretoparty.com](https://paretoparty.com), it's built using fastapi-freeze.
+For example, take a look at [the example blog](https://listfold.github.io/fastapi-freeze/): a FastAPI + HTMX app in [`examples/blog`](examples/blog/), frozen and published on GitHub Pages.
 
 ### OK, what do I need to do to make my app compatible?
 
@@ -97,19 +97,23 @@ These are path parameters, e.g. `@app.get("/widget/{color}/{enabled}/")`. Any ot
 
 ## URL generators (database-driven parameters)
 
-When a path parameter's values come from data (e.g. product slugs in a database), its type is `str`, so OpenAPI cannot list the values and the route is skipped as infinite. A URL generator lists them instead. Mark the route with `@freeze_values`:
+When a path parameter's values come from data (e.g. post slugs), its type is `str`, so OpenAPI cannot list the values and the route is skipped as infinite. A URL generator lists them instead. Mark the route with `@freeze_values`. This is the post route of the [example blog](examples/blog/main.py):
 
 ```python
 from fastapi_freeze import freeze_values
 
-def product_slugs():
-    # Runs at freeze time, after lifespan startup: the DB is connected
-    for (slug,) in db.execute("SELECT slug FROM products").fetchall():
-        yield {"slug": slug}
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    app.state.posts = load_posts(HERE / "posts")  # like connecting a database
+    yield
 
-@app.get("/product/{slug}/", response_class=HTMLResponse)
-@freeze_values(product_slugs)  # pass the function; do not call it
-def product(slug: str):
+def post_slugs():
+    # Runs at freeze time, after lifespan startup, so app.state.posts exists
+    return [{"slug": slug} for slug in app.state.posts]
+
+@app.get("/posts/{slug}/", response_class=HTMLResponse, name="post")
+@freeze_values(post_slugs)  # pass the function; do not call it
+def post(request: Request, slug: str):
     ...
 ```
 
@@ -119,7 +123,7 @@ A generator is a callable returning an iterable of dicts. Each dict holds the ro
 
 A generator replaces discovery for its route: if the route also has other path parameters (an Enum, a bool), each dict must include them too. Generators get no dependency injection, so reach the database through module state or `app.state`. Use one endpoint function per route, because a second `@freeze_values` on the same function replaces the first.
 
-For a route you cannot decorate, pass the generator to `freeze()` instead: `freeze(app, url_generators={"/product/{slug}/": product_slugs})`. Giving one path a generator both ways is an error.
+For a route you cannot decorate, pass the generator to `freeze()` instead: `freeze(app, url_generators={"/posts/{slug}/": post_slugs})`. Giving one path a generator both ways is an error.
 
 This follows the same idea as [Frozen-Flask's URL generators](https://frozen-flask.readthedocs.io/en/latest/#url-generators) and Next.js's `generateStaticParams`: the function that lists the URLs is declared with the route.
 
@@ -159,7 +163,7 @@ Done: 29 HTML files written to dist/
 
 ### Preview the frozen site
 
-The generated `dist/` uses absolute paths (`/iphones/`, not `./iphones/`), so opening `index.html` directly in a browser won't work — links will resolve against `file:///`. Use a local HTTP server instead:
+The generated `dist/` uses absolute paths (`/posts/finite-urls/`, not `./posts/finite-urls/`), so opening `index.html` directly in a browser won't work — links will resolve against `file:///`. Use a local HTTP server instead:
 
 ```bash
 # with uv (no install needed)
@@ -211,7 +215,7 @@ If all your routes are finite, the output is a complete static site. No server n
 
 ### Deploy under a subpath (GitHub Pages project sites)
 
-A GitHub Pages project site is served at `https://<user>.github.io/<repo>/`, so every link must start with `/<repo>`. The files keep their route paths: `dist/posts/hello/index.html` is served at `/<repo>/posts/hello/`. Give the prefix at build time:
+A GitHub Pages project site is served at `https://<user>.github.io/<repo>/`, so every link must start with `/<repo>`. The files keep their route paths: `dist/posts/finite-urls/index.html` is served at `/<repo>/posts/finite-urls/`. Give the prefix at build time:
 
 ```bash
 fastapi-freeze myapp.main:app -o dist --base-path /my-repo
@@ -266,11 +270,11 @@ location @app {
 
 ## Examples
 
-- [Pareto Party](examples/paretoparty.md): a site with two product lines, written as 35 static HTML files.
+- [Blog](examples/blog/): a FastAPI + HTMX blog with a `Literal` route swapped by HTMX, a `@freeze_values` route, and links that work under a subpath. GitHub Actions freezes it with `--strict` and publishes it at <https://listfold.github.io/fastapi-freeze/>.
 
 ## Guide
 
-For a deeper dive into architecture patterns, pre-flight checklists, and anti-patterns, read the **[Freezable App Guide](GUIDE.md)** — based on the patterns behind [paretoparty](https://github.com/listfold/paretoparty), a fully static 3D interactive visualization built with fastapi-freeze.
+For a deeper dive into architecture patterns, pre-flight checklists, and anti-patterns, read the **[Freezable App Guide](GUIDE.md)** — based on the patterns behind [paretoparty](https://paretoparty.com), a fully static 3D interactive visualization built with fastapi-freeze.
 
 ## Prior art
 
