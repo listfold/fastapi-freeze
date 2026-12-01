@@ -1,6 +1,26 @@
 # fastapi-freeze
 
-Pre-render a finite FastAPI+HTMX app into a static site. Like [Frozen-Flask](https://frozen-flask.readthedocs.io/), but for FastAPI.
+Now you can use your favorite full-stack framework as a static site generator.
+
+### Wait isn't this just a cache?
+
+Yes basically.
+
+To understand `fastapi-freeze`, imagine making all possible valid HTTP requests to your app's HTTP API, taking those HTML responses, putting them in a directory and calling that the "static build".
+
+With an exhaustive catalog of HTML fragments, "serving" your site becomes a matter of putting all those fragments in object storage.
+
+Then with HTMX running on the client side you can reanimate those static assets into something like an SPA. One where the user requests HTML from a cheap, dumb object storage service like github pages, cloudflare pages, S3, CDN etc... not an expensive compute product...
+
+### Ok, what do I need to do to make my app compatible.
+
+There are some details in that earlier answer that need some explaining and will help guide how you factor a FastAPI codebase to be freezeable.
+
+- One is we're assuming you have a REST API (in the truest sense - one that responds with HTML) Specifically we assume you're using HTMX to manage those HTML fragments on the client side.
+  
+- Two is we're assuming responses from the API are finite... what it means here is this won't work if there are a lot of dynamically generated HTML fragments flying around, so if you're making a spreadsheet app this wont work. However with diligent constraining of the types in the data models of your app you can get a finite OpenAPI spec (think `enum` over `str`). Furthermore `fastapi-freeze` will look at your database when it builds a static view over those rows, if there aren't an insane number (20,000 is a reasonable upper bound), all possible views can be exhausted...
+
+- Third, because JSON can be in-lined in HTML, you can always also move the rendering of views over data onto the client.
 
 ## Install
 
