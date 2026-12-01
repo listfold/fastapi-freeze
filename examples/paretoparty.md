@@ -17,7 +17,7 @@ Each product line (iPhones and MacBooks) has one page route and three fragment r
 | `/iphones`, `/macbooks` | none | 1 for each route |
 | `/<product>/viz/content` | `price_field` (3 values), `use_tco`, `pareto_only`, `color_by_year` | 24 for each product |
 | `/<product>/viz/table` | `price_field` (3 values), `use_tco`, `pareto_only`, `sort_by` (6 values), `sort_dir` (2 values) | 144 for each product |
-| `/<product>/viz/row` | `phone` (one value for each row of data) | 93 for iPhones, 186 for MacBooks |
+| `/<product>/viz/row` | `phone` (values from data) | 93 for iPhones, 186 for MacBooks |
 
 fastapi-freeze writes 618 HTML files in total.
 The number of files for a route is the product of the number of values of its parameters.
@@ -26,7 +26,7 @@ Thus each new parameter multiplies the number of files.
 ## How the app keeps each parameter finite
 
 fastapi-freeze must know all values of each query parameter.
-The app uses three types for this:
+The app uses three methods for this:
 
 1. A `Literal` type, for a fixed list of values:
 
@@ -40,45 +40,53 @@ The app uses three types for this:
    pareto_only: bool = Query(default=False)
    ```
 
-3. An `Enum` type that the app makes from its data file at import time.
-   The `/viz/row` route uses this `Enum` for its `phone` parameter.
+3. A URL generator, for a parameter whose values come from data.
+   The `/viz/row` route uses a URL generator for its `phone` parameter.
 
-## Why the row slugs come from the data file
+## Parameters whose values come from data
 
-fastapi-freeze must know all values of each query parameter.
-It gets these values from the type of the parameter.
-The `/viz/row` route has one parameter, `phone`, and its value is a row slug, for example `iphone-15-pro-256gb`.
-Thus the type of `phone` must be an `Enum` that contains all the row slugs.
+The `/viz/row` route has one parameter, `phone`, and its value is a slug, for example `iphone-15-pro-256gb`.
+A slug is a string, so its type does not limit its values.
+Only the data knows which slugs exist.
 
-Python reads the type of a parameter when it defines the route, at import time.
-The database is empty at that time. The sequence is:
+fastapi-freeze gets the values of a parameter from its type.
+For a `str` parameter, it cannot know the values, so it skips the route.
+To get the values, it must read the data. This causes a problem of order:
 
-1. Python imports the app and defines the routes. The `Enum` must exist now.
-2. fastapi-freeze reads the OpenAPI schema, which contains the values of the `Enum`.
-3. fastapi-freeze starts the app. The lifespan function then loads the CSV file into DuckDB.
+1. fastapi-freeze reads the types before the app starts.
+2. The app loads its data into the database when it starts, in the lifespan function.
 
-Thus the app cannot get the slugs from the database.
-Instead, it reads the CSV file directly, and makes one `Enum` value for each row:
+fastapi-freeze has two solutions for this problem.
+
+**Solution 1: a URL generator.**
+A URL generator is a function that lists the URLs to freeze for a route.
+You attach it to the route with the `@freeze_values` decorator.
+fastapi-freeze calls it after the lifespan function, so it can read the database.
+It supplies the parameter values that the type cannot supply.
+The CLI finds the decorator, so it needs no extra option.
+Refer to [URL generators](../README.md#url-generators-database-driven-parameters).
+
+**Solution 2: an `Enum` from a file, at import time.**
+If the data is also in a file, the app can read that file at import time.
+It then makes an `Enum` of the values, and uses that `Enum` as the type of the parameter.
+Use this solution only if you cannot use a URL generator.
+
+Pareto Party uses solution 1.
+Its data is a CSV file, but the generator reads the database that the lifespan function loads.
+Thus the app reads the data from one place only:
 
 ```python
-def _slug_enum(product: Product):
-    if not product.csv_path.exists():
-        return None
-    df = pd.read_csv(product.csv_path)
-    slugs = [_slugify(product.display_name(row)) for _, row in df.iterrows()]
-    return Enum(f"{product.key.title()}Slug", {s: s for s in slugs}, type=str)
+def row_slugs():
+    return [{"phone": _slugify(product.display_name(r))} for _, r in load(get_db()).iterrows()]
+
+@router.get(f"{base}/viz/row", response_class=HTMLResponse)
+@freeze_values(row_slugs)
+def viz_row(request: Request, db: Database = Depends(get_db), phone: str = Query()):
+    ...
 ```
 
-In step 3, the lifespan function loads the same CSV file into DuckDB.
-The `Enum` and the database use one source of data, so they contain the same rows.
-
-A page view can remove rows, for example rows that have no price.
-If a slug identifies a removed row, the `/viz/row` route returns an empty fragment.
-
-If the data moves from a CSV file to a live database, no file is available at import time.
-Then use a URL generator.
-fastapi-freeze calls a URL generator after the lifespan function runs, so the generator can read the database.
-Refer to [URL generators](../README.md#url-generators-database-driven-parameters).
+A page view can leave out some data, for example items that have no price.
+If a slug identifies an item that the view leaves out, the `/viz/row` route returns an empty fragment.
 
 ## Procedure: build and deploy the site
 
