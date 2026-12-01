@@ -78,8 +78,9 @@ fastapi-freeze myapp.main:app --strict --max-files 50000 -q
 2. **Generate** -- after startup, calls the URL generator of each route marked with `@freeze_values` (or listed in `url_generators=`)
 3. **Validate** -- checks that every route has only path parameters, each with a finite type (`bool`, `Enum`, `Literal`, bounded `int`) or a generator, and that the total stays within `max_files`
 4. **Write** -- fetches every URL via `TestClient` and writes the response, unchanged, to `<url path>/index.html`
+5. **Check links** -- reads `href`, `src` and `hx-get` in the frozen pages and warns about each local link with no frozen file, or with a query string on a frozen page (the host ignores it). These links work on the live app and 404 on a static host. URLs built in JavaScript are not seen.
 
-Routes with query parameters (a static host ignores the query string) or infinite path parameters (e.g. `slug: str` without a generator) are skipped with a warning. Use `--strict` to fail instead.
+Routes with query parameters (a static host ignores the query string) or infinite path parameters (e.g. `slug: str` without a generator) are skipped with a warning. Use `--strict` to fail instead, both for these routes and for broken links.
 
 Declare each route with a trailing slash (`/items/{color}/`). A static host serves `items/red/index.html` at `/items/red/`, so the live app and the static site then answer the same URL. fastapi-freeze warns about a route with parameters and no trailing slash.
 

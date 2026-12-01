@@ -41,7 +41,10 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument(
         "--strict",
         action="store_true",
-        help="Fail if any HTML route has query or infinite params",
+        help=(
+            "Fail if any HTML route has query or infinite params, or a "
+            "frozen page links to a URL with no frozen file"
+        ),
     )
     parser.add_argument(
         "-q",

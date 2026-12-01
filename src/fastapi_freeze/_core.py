@@ -20,6 +20,7 @@ from fastapi_freeze._introspect import (
     resolve_generators,
     route_generators,
 )
+from fastapi_freeze._links import broken_links
 from fastapi_freeze._validate import validate_finite
 
 logger = logging.getLogger("fastapi_freeze")
@@ -88,7 +89,8 @@ def freeze(
         output_dir: Directory to write static files to.
         static_dir: Path to static assets to copy (auto-detected if None).
         max_files: Maximum allowed files before refusing to build.
-        strict: If True, fail on routes with infinite params.
+        strict: If True, fail on routes with query or infinite params, and
+            on links in frozen pages that have no frozen file.
         url_generators: Optional dict mapping route paths to generator functions.
             Each generator yields dicts of path params (one dict per URL to freeze).
             Generators run inside the TestClient context (after lifespan), so the
@@ -132,6 +134,7 @@ def freeze(
 
     # Fetch every URL. TestClient runs the lifespan (DB connects, etc.)
     files_written = 0
+    written: list[str] = []  # URLs, for the link check
     with TestClient(app) as client:
         # Resolve URL generators after lifespan, so the DB is available.
         # Same pattern as Frozen-Flask's @freezer.register_generator.
@@ -170,6 +173,7 @@ def freeze(
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_text(resp.text)
                 files_written += 1
+                written.append(url)
             logger.info("  %s  -> %d files", path, len(combos))
 
     # Copy static assets
@@ -188,5 +192,20 @@ def freeze(
             f"Completeness check failed: wrote {files_written} files, "
             f"expected {total_expected}"
         )
+
+    # A link with no frozen file works on the live app and 404s on the host
+    if broken := broken_links(out, written):
+        lines = [
+            f"{target} (linked from {pages[0]}"
+            + (f" and {len(pages) - 1} more)" if len(pages) > 1 else ")")
+            for target, pages in broken.items()
+        ]
+        if strict:
+            more = f"\n  ... and {len(lines) - 20} more" if len(lines) > 20 else ""
+            raise ValueError(
+                "Links with no frozen file:\n  " + "\n  ".join(lines[:20]) + more
+            )
+        for line in lines:
+            logger.warning("Broken link: %s", line)
 
     logger.info("\nDone: %d HTML files written to %s/", files_written, out)

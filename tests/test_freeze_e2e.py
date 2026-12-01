@@ -225,3 +225,55 @@ def test_library_does_not_configure_logging(finite_app, tmp_path):
     for _ in range(2):
         freeze(finite_app, output_dir=str(tmp_path / "dist"))
     assert logging.getLogger("fastapi_freeze").handlers == []
+
+
+def _linking_app(tmp_path):
+    from fastapi.staticfiles import StaticFiles
+
+    assets = tmp_path / "assets_src"
+    assets.mkdir()
+    (assets / "app.js").write_text("")
+    app = FastAPI()
+    app.mount("/static", StaticFiles(directory=assets), name="static")
+
+    @app.get("/", response_class=HTMLResponse)
+    def index():
+        return """<html><body>
+        <a href="/page/a/">ok</a> <a href="/page/b/#top">ok</a>
+        <script src="/static/app.js?v=1"></script> <img src="/static/app.js">
+        <a href="/pa%67e/a/">encoded</a> <a href="page/a/">relative</a>
+        <a href="/page">no slash</a> <a href="#top">x</a>
+        <a href="mailto:a@b.c">x</a> <img src="data:image/png;base64,AA">
+        <script src="//cdn.example/x.js"></script> <a href="https://x.org/">x</a>
+        <script>var u = "/nope/";</script>
+        <div hx-get="/missing/"></div> <a href="/missing/#a">same</a>
+        <a href="/static/app.js/">slash</a> <a href="/%2e%2e/secret.txt">up</a>
+        <a href="/page/a/?sort=x">query</a>
+        </body></html>"""
+
+    @app.get("/page/", response_class=HTMLResponse)
+    def page_index():
+        return '<a href="../page/a/">up</a><a hx-get="/missing/">again</a>'
+
+    @app.get("/page/{p}/", response_class=HTMLResponse)
+    def page(p: Literal["a", "b"]):
+        return p
+
+    return app
+
+
+def test_reports_links_with_no_frozen_file(tmp_path, caplog):
+    (tmp_path / "secret.txt").write_text("outside dist/")
+    freeze(_linking_app(tmp_path), output_dir=str(tmp_path / "dist"))
+    broken = [r.getMessage() for r in caplog.records if "Broken link" in r.getMessage()]
+    assert broken == [
+        "Broken link: /missing/ (linked from / and 1 more)",
+        "Broken link: /static/app.js/ (linked from /)",
+        "Broken link: /%2e%2e/secret.txt (linked from /)",
+        "Broken link: /page/a/?sort=x (linked from /)",
+    ]
+
+
+def test_strict_fails_on_a_broken_link(tmp_path):
+    with pytest.raises(ValueError, match="Links with no frozen file"):
+        freeze(_linking_app(tmp_path), output_dir=str(tmp_path / "dist"), strict=True)

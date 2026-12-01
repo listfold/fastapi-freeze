@@ -194,6 +194,7 @@ fastapi-freeze validates some of these automatically. Others are your responsibi
 | Total file count <= max_files (default 20,000) | `ValueError` with per-route breakdown |
 | Parameter values use only letters, digits, `_`, `.` and `-`, and are not `.` or `..` | `ValueError` naming the route and value; each value becomes one directory name |
 | No two URLs write the same file | `ValueError` (two routes, or values that differ only in case on a case-insensitive disk) |
+| Every local `href`, `src` and `hx-get` in a frozen page has a frozen file, with no query string on a page | Warning for each broken target (error in `--strict` mode). URLs built in JavaScript are not checked |
 | No route redirects | `httpx.HTTPStatusError`; a redirect would write its target under the wrong path |
 | Output directory is new, empty, or made by fastapi-freeze | `ValueError`; nothing is deleted |
 | Each generator yields dicts whose keys equal the route's path parameters, and is given only once | `ValueError` |
