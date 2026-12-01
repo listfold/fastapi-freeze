@@ -19,9 +19,16 @@ Each product line (iPhones and MacBooks) has one page route and three fragment r
 | `/<product>/viz/table` | `price_field` (3 values), `use_tco`, `pareto_only`, `sort_by` (6 values), `sort_dir` (2 values) | 144 for each product |
 | `/<product>/viz/row` | `phone` (values from data) | 93 for iPhones, 186 for MacBooks |
 
-fastapi-freeze writes 618 HTML files in total.
+fastapi-freeze writes 618 HTML files in about 11 seconds. With the static assets, `dist/` is about 19 MB.
+This is far below the default limit of 20,000 files.
 The number of files for a route is the product of the number of values of its parameters.
 Thus each new parameter multiplies the number of files.
+
+If the number of files becomes too large, do these steps in this order:
+
+1. Keep each parameter whose values come from data on a route of its own. The `/viz/row` route does this.
+2. Do sort operations in the browser. For example, sort options alone multiply the files of each `/viz/table` route by 12.
+3. Freeze only the important part of the data, and let a FastAPI server answer the other requests. Refer to "CDN + origin fallback" in the [README](../README.md).
 
 ## How the app keeps each parameter finite
 
@@ -90,7 +97,8 @@ If a slug identifies an item that the view leaves out, the `/viz/row` route retu
 
 ## Procedure: build and deploy the site
 
-1. Write the static site to the `dist/` directory:
+1. Write the static site to the `dist/` directory.
+   If `dist/` is not empty and fastapi-freeze did not make it, the build stops and deletes nothing.
 
    ```bash
    uv run fastapi-freeze pareto.main:app -o dist

@@ -105,7 +105,8 @@ def _extract_params(operation: dict, spec: dict) -> list[dict[str, Any]]:
         if values is None:
             raise ValueError(
                 f"Parameter '{name}' has infinite type (schema: {schema}). "
-                "Use Literal, Enum, or bool to make it finite."
+                "Use Literal, Enum, bool or a bounded int, or list its values "
+                "with @freeze_values."
             )
         default = schema.get("default")
         params.append({"name": name, "values": values, "default": default})

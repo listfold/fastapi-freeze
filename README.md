@@ -37,11 +37,12 @@ fastapi-freeze myapp.main:app --strict --max-files 50000 -q
 ## How it works
 
 1. **Introspect** -- reads your app's OpenAPI schema to discover HTML GET routes
-2. **Validate** -- checks every query parameter has a finite type (`bool`, `Enum`, `Literal`, bounded `int`)
-3. **Enumerate** -- generates every parameter combination and fetches the response via `TestClient`
-4. **Rewrite** -- injects a `<script>` into `index.html` that rewrites HTMX requests to static file paths
+2. **Generate** -- after startup, calls the URL generator of each route marked with `@freeze_values` (or listed in `url_generators=`)
+3. **Validate** -- checks every query parameter has a finite type (`bool`, `Enum`, `Literal`, bounded `int`) or a generator, and that the total stays within `max_files`
+4. **Enumerate** -- fetches every parameter combination (or exactly the generated URLs) via `TestClient`
+5. **Rewrite** -- injects a `<script>` into every full page that rewrites HTMX requests to static file paths
 
-Routes with infinite parameters (e.g. `q: str`) are automatically skipped with a warning. Use `--strict` to fail instead.
+Routes with infinite parameters (e.g. `q: str`) or path parameters (`/items/{id}`) are skipped with a warning, unless a generator covers them. Use `--strict` to fail instead.
 
 ## Supported types
 
@@ -53,7 +54,7 @@ Routes with infinite parameters (e.g. `q: str`) are automatically skipped with a
 | Bounded `int` | `value: int = Query(ge=1, le=10)` | `1` through `10` |
 | `Optional[T]` | `tag: Color \| None` | values of `T` (null skipped) |
 
-Any other type (`str`, `float`, unbounded `int`) is considered infinite.
+Any other type (`str`, `float`, unbounded `int`) is considered infinite, unless the route has `@freeze_values`.
 
 ## URL generators (database-driven parameters)
 
@@ -106,13 +107,14 @@ freeze(app, output_dir="dist")
 Apps with a mix of finite and infinite routes work out of the box. Finite routes are pre-rendered; infinite routes are skipped and served dynamically by your FastAPI server. The generated rewriter script only intercepts routes it knows about -- unknown routes pass through to the origin.
 
 ```
-Frozen: 3 routes, 32 files
-  /              -> 1 file
-  /widget        -> 18 files
-  /slider        -> 10 files
-Skipped (infinite params): 1 route
-  /search        -> parameter 'q' has infinite type
-Completeness: 32/32 verified
+$ fastapi-freeze myapp:app -o dist
+Skipping /search: Parameter 'q' has infinite type (schema: {'type': 'string', 'title': 'Q'}). Use Literal, Enum, bool or a bounded int, or list its values with @freeze_values.
+  /widget  -> 18 files in _f/widget/
+  /slider  -> 10 files in _f/slider/
+  /optional  -> 3 files in _f/optional/
+  /  -> index.html
+
+Done: 32 HTML files written to dist/
 ```
 
 ## Local development
@@ -185,5 +187,5 @@ For a deeper dive into architecture patterns, pre-flight checklists, and anti-pa
 
 ## Prior art
 
-- [Frozen-Flask](https://frozen-flask.readthedocs.io/) -- the original, for Flask. Requires URL generators. fastapi-freeze uses OpenAPI introspection instead.
-- [Django-Distill](https://github.com/meeb/django-distill) -- similar concept for Django. Also requires manual URL registration.
+- [Frozen-Flask](https://frozen-flask.readthedocs.io/) -- the original, for Flask. It finds URLs from `url_for` calls and URL generators. fastapi-freeze reads typed parameters from OpenAPI, and uses `@freeze_values` generators only where the values come from data.
+- [Django-Distill](https://github.com/meeb/django-distill) -- similar concept for Django. Each URL pattern with parameters gets a function that lists its values (`distill_func`); `@freeze_values` is the same idea, needed only for data-driven parameters.
