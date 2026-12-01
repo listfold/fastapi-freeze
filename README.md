@@ -267,10 +267,6 @@ location @app {
 
 - [Blog](examples/blog/): a FastAPI + HTMX blog with a `Literal` route swapped by HTMX, a `@freeze_values` route, and links that work under a subpath. GitHub Actions freezes it with `--strict` and publishes it at <https://listfold.github.io/fastapi-freeze/>.
 
-## Guide
-
-For a deeper dive into architecture patterns, pre-flight checklists, and anti-patterns, read the **[Freezable App Guide](GUIDE.md)** — based on the patterns behind [paretoparty](https://paretoparty.com), a fully static 3D interactive visualization built with fastapi-freeze.
-
 ## Prior art
 
 - [Frozen-Flask](https://frozen-flask.readthedocs.io/) -- the original, for Flask. It finds URLs from `url_for` calls and URL generators. fastapi-freeze reads typed parameters from OpenAPI, and uses `@freeze_values` generators only where the values come from data.
