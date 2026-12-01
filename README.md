@@ -4,9 +4,11 @@
 
 Now you can use your favorite full-stack framework as a static site generator.
 
-Because FastAPI, through [Pydantic](https://pydantic.dev/docs/validation/latest/get-started/), records each route handler's parameter types (`Literal`, `Enum`, `bool`, an `int` bounded with `ge` and `le`) as a finite set of values in the OpenAPI schema (see [Supported types](#supported-types), and the example blog's [`Literal` route](examples/blog/main.py#L77-L81)).
+Because FastAPI, through [Pydantic](https://pydantic.dev/docs/validation/latest/get-started/), records each route handler's parameter types  a finite set of parameter values for that route can be derived from the OpenAPI schema of a FastAPI app.
 
-fastapi-freeze takes the Cartesian product of those sets for each route, so it can render the complete, finite set of HTML responses ahead of time, instead of crawling for URLs or listing them by hand. Where a type cannot give a finite set, the data can: a route `/posts/{title}/` takes `title: str`, which allows endless values, but only the titles in your data have a page. Mark the route with `@freeze_values` and a function that lists those titles at build time (see [URL generators](#url-generators-data-driven-parameters), and the example blog's [post route](examples/blog/main.py#L84-L95)).
+fastapi-freeze takes the Cartesian product of those sets for each route, so it can render the complete, finite set of HTML responses ahead of time, instead of crawling for URLs or listing them by hand.
+
+Finally, where a type cannot give a finite set (e.g. `str`), the data can: so a route like `/posts/{title}/` takes `title: str`, which allows endless values, but only the titles in your data actually produce a HTML response at that route. So... you can mark the route with `@freeze_values` and a function that lists those titles at build time... (see [URL generators](#url-generators-data-driven-parameters), and the example blog's [post route](examples/blog/main.py#L84-L95)).
 
 ### Wait isn't this just a cache?
 
