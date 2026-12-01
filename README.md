@@ -1,26 +1,39 @@
 # fastapi-freeze
 
+> "🌎🧑‍🚀 wait it's all a static site generator ... 🔫🧑‍🚀 always has been"
+
 Now you can use your favorite full-stack framework as a static site generator.
 
 ### Wait isn't this just a cache?
 
 Yes basically.
 
-To understand `fastapi-freeze`, imagine making all possible valid HTTP requests to your app's HTTP API, taking those HTML responses, putting them in a directory and calling that the "static build".
+To understand `fastapi-freeze`, imagine making all possible valid HTTP requests to your app's [REST](https://htmx.org/essays/rest-explained/) API, taking those HTML responses, putting them someplace (normally a build directory) and calling that the "static build".
 
-With an exhaustive catalog of HTML fragments, "serving" your site becomes a matter of putting all those fragments in object storage.
+Now you no longer need to do any computation to produce a valid response to a `GET` request, rather the system simply returns the correct HTML from the directory of static files.
 
-Then with HTMX running on the client side you can reanimate those static assets into something like an SPA. One where the user requests HTML from a cheap, dumb object storage service like github pages, cloudflare pages, S3, CDN etc... not an expensive compute product...
+With [HTMX](https://htmx.org/) we are not confined to monolithic HTML pages either, rather static pages can be dynamically (on the client) composed (swapped in and out as app state changes) from static HTML fragments.
+
+Furthermore, with an exhaustive catalog of HTML fragments, "serving" your site becomes a matter of putting all those fragments in object storage/browser-storage/wherever rather than hosting a long running server process. Or if you're a fan of hybrid vigor, a bit of both... (~~wait, isn't that a cache...~~ that's enough from you, *ed.*).
+
+For example take a look at [paretoparty.com](https://paretoparty.com), it's built using fastapi-freeze.
 
 ### OK, what do I need to do to make my app compatible?
 
-There are some details in that earlier answer that need some explaining and will help guide how you factor a FastAPI codebase to be freezeable.
+There are some details in that earlier answer that need some explaining and will help guide how you factor a FastAPI codebase to be "freezeable".
 
-- One is we're assuming you have a REST API (in the truest sense - one that responds with HTML) Specifically we assume you're using HTMX to manage those HTML fragments on the client side.
+- One is we're assuming you have a [REST](https://htmx.org/essays/rest-explained/) API (in the truest sense - one that responds with HTML) Furthermore we generally assume you're using [HTMX](https://htmx.org/) to manage those HTML fragments on the client side, although it isn't a fixed requirement.
   
-- Two is we're assuming responses from the API are finite... what it means here is this won't work if there are a lot of dynamically generated HTML fragments flying around, so if you're making a spreadsheet app this won't work. However with diligent constraining of the types in the data models of your app you can get a finite OpenAPI spec (think `enum` over `str`). Furthermore, for values that only your data knows (e.g. slugs in a database), you mark the route with `@freeze_values` and give it a function that reads them; `fastapi-freeze` calls it at build time to make a static view over those rows, if there aren't an insane number (20,000 is a reasonable upper bound), all possible views can be exhausted...
-
-- Third, because JSON can be in-lined in HTML, you can always also move the rendering of views over data onto the client.
+- Two is we're assuming responses from the API are finite... what it means here is... this won't work if there are a lot (more than say 20,000) of dynamically generated HTML fragments flying around, so if you're making a spreadsheet app this isn't a good fit.
+  - With diligent constraining of the types in the data models of your app you can get a finite OpenAPI spec (think preferring `enum` over `str`). [Supported types](#supported-types).
+  - Where that way of thinking isn't possible (like maybe you really need the title of your blog posts to be used as the request param for the 'get-blog-post' route) fastapi-freeze supports a `@freeze_values` decorator. [URL Generators](url-generators) explains this more fully.
+    - Conceptually, what you are doing here is:
+      1. For a route, that takes potentially infinite request params (e.g. a `str`)
+      2. Produce all possible *valid* (where *valid* is a request for which data exists) request parameters
+         - usually by literally making a `SELECT_ALL` against the database and returning an iterable - i.e. finite dict of params
+      3. So that fastapi-freeze can generate the matching HTML for each element in the finite dict.
+ 
+- Third, because JSON can be in-lined in HTML, you can always also 'eject' in the sense of moving the rendering of some more data-intensive views onto the client.
 
 ## Install
 
