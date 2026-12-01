@@ -45,12 +45,20 @@ The app uses three types for this:
 
 ## Why the row slugs come from the data file
 
-The app loads its data into DuckDB in the lifespan function.
-FastAPI makes the OpenAPI schema at import time, before the lifespan function runs.
-fastapi-freeze reads the OpenAPI schema.
-Thus the database is not available when fastapi-freeze needs the row slugs.
+fastapi-freeze must know all values of each query parameter.
+It gets these values from the type of the parameter.
+The `/viz/row` route has one parameter, `phone`, and its value is a row slug, for example `iphone-15-pro-256gb`.
+Thus the type of `phone` must be an `Enum` that contains all the row slugs.
 
-The app reads the same CSV file at import time, and makes one `Enum` value for each row:
+Python reads the type of a parameter when it defines the route, at import time.
+The database is empty at that time. The sequence is:
+
+1. Python imports the app and defines the routes. The `Enum` must exist now.
+2. fastapi-freeze reads the OpenAPI schema, which contains the values of the `Enum`.
+3. fastapi-freeze starts the app. The lifespan function then loads the CSV file into DuckDB.
+
+Thus the app cannot get the slugs from the database.
+Instead, it reads the CSV file directly, and makes one `Enum` value for each row:
 
 ```python
 def _slug_enum(product: Product):
@@ -61,10 +69,15 @@ def _slug_enum(product: Product):
     return Enum(f"{product.key.title()}Slug", {s: s for s in slugs}, type=str)
 ```
 
-Later, the lifespan function loads that CSV file into DuckDB.
-The `Enum` and the database use one source of data, so they agree.
+In step 3, the lifespan function loads the same CSV file into DuckDB.
+The `Enum` and the database use one source of data, so they contain the same rows.
 
-If the data moves from a CSV file to a live database, use a URL generator.
+A page view can remove rows, for example rows that have no price.
+If a slug identifies a removed row, the `/viz/row` route returns an empty fragment.
+
+If the data moves from a CSV file to a live database, no file is available at import time.
+Then use a URL generator.
+fastapi-freeze calls a URL generator after the lifespan function runs, so the generator can read the database.
 Refer to [URL generators](../README.md#url-generators-database-driven-parameters).
 
 ## Procedure: build and deploy the site
