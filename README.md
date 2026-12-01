@@ -280,3 +280,7 @@ For a deeper dive into architecture patterns, pre-flight checklists, and anti-pa
 
 - [Frozen-Flask](https://frozen-flask.readthedocs.io/) -- the original, for Flask. It finds URLs from `url_for` calls and URL generators. fastapi-freeze reads typed parameters from OpenAPI, and uses `@freeze_values` generators only where the values come from data.
 - [Django-Distill](https://github.com/meeb/django-distill) -- similar concept for Django. Each URL pattern with parameters gets a function that lists its values (`distill_func`); `@freeze_values` is the same idea, needed only for data-driven parameters.
+
+---
+
+If fastapi-freeze is useful to you, a ⭐ on [GitHub](https://github.com/listfold/fastapi-freeze) helps others find it.
