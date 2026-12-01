@@ -47,6 +47,14 @@ def main(argv: list[str] | None = None) -> None:
         ),
     )
     parser.add_argument(
+        "--base-path",
+        default="",
+        help=(
+            "URL prefix the site is served under, e.g. /repo for a GitHub "
+            "Pages project site (default: none)"
+        ),
+    )
+    parser.add_argument(
         "-q",
         "--quiet",
         action="store_true",
@@ -96,6 +104,7 @@ def main(argv: list[str] | None = None) -> None:
             static_dir=args.static_dir,
             max_files=args.max_files,
             strict=args.strict,
+            base_path=args.base_path,
         )
     finally:
         log.removeHandler(handler)

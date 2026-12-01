@@ -42,6 +42,19 @@ def _combos(route: dict) -> list[dict[str, str]]:
     ]
 
 
+def _base_path(given: str, app_root_path: str) -> str:
+    """The prefix the site is served under: "" or "/a/b", no trailing slash."""
+    given = "/" + given.strip("/") if given.strip("/") else ""
+    # FastAPI puts its own root_path in every request, whatever we pass
+    if app_root_path and app_root_path != "/" + app_root_path.strip("/"):
+        raise ValueError(f"the app's root_path {app_root_path!r} must look like /a/b")
+    if given and app_root_path and given != app_root_path:
+        raise ValueError(
+            f"base_path {given!r} differs from the app's root_path {app_root_path!r}"
+        )
+    return given or app_root_path
+
+
 def _url(path: str, values: dict[str, str]) -> str:
     """Fill a route path's parameters, refusing values that are not one segment."""
     for name, value in values.items():
@@ -75,6 +88,7 @@ def freeze(
     max_files: int = 20_000,
     strict: bool = False,
     url_generators: dict[str, Callable[[], Iterable[dict[str, str]]]] | None = None,
+    base_path: str = "",
 ) -> None:
     """Freeze a FastAPI app's HTML GET routes into a static site.
 
@@ -97,7 +111,12 @@ def freeze(
             database and other startup resources are available. Prefer
             marking the route with @freeze_values, which the CLI also finds;
             use this for routes you cannot decorate.
+        base_path: URL prefix the site is served under, e.g. "/repo" for a
+            GitHub Pages project site. Links built with url_for(...).path get
+            it; files are still written at their route paths. Empty means
+            the app's own root_path, if it sets one.
     """
+    base = _base_path(base_path, app.root_path)
     out = Path(output_dir)
     if out.exists() and any(out.iterdir()) and not (out / MARKER).exists():
         raise ValueError(
@@ -135,7 +154,8 @@ def freeze(
     # Fetch every URL. TestClient runs the lifespan (DB connects, etc.)
     files_written = 0
     written: list[str] = []  # URLs, for the link check
-    with TestClient(app) as client:
+    # As uvicorn --root-path does: the prefix is in root_path and in the path
+    with TestClient(app, root_path=base) as client:
         # Resolve URL generators after lifespan, so the DB is available.
         # Same pattern as Frozen-Flask's @freezer.register_generator.
         if generators:
@@ -162,7 +182,7 @@ def freeze(
                 url = _url(path, values)
                 # Not followed: a redirect would put its target's HTML under
                 # the wrong path. raise_for_status() raises on 3xx too.
-                resp = client.get(url, follow_redirects=False)
+                resp = client.get(base + url, follow_redirects=False)
                 resp.raise_for_status()
                 dest = out / url.strip("/") / "index.html"
                 if dest.exists():
@@ -194,7 +214,7 @@ def freeze(
         )
 
     # A link with no frozen file works on the live app and 404s on the host
-    if broken := broken_links(out, written):
+    if broken := broken_links(out, written, base):
         lines = [
             f"{target} (linked from {pages[0]}"
             + (f" and {len(pages) - 1} more)" if len(pages) > 1 else ")")

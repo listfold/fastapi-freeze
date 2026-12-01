@@ -209,6 +209,41 @@ If all your routes are finite, the output is a complete static site. No server n
   }
   ```
 
+### Deploy under a subpath (GitHub Pages project sites)
+
+A GitHub Pages project site is served at `https://<user>.github.io/<repo>/`, so every link must start with `/<repo>`. The files keep their route paths: `dist/posts/hello/index.html` is served at `/<repo>/posts/hello/`. Give the prefix at build time:
+
+```bash
+fastapi-freeze myapp.main:app -o dist --base-path /my-repo
+```
+
+fastapi-freeze then renders each page the way `uvicorn --root-path /my-repo` would. Build every link with `url_for(...).path`, never a hard-coded path:
+
+```html
+<a href="{{ url_for('post', slug=post.slug).path }}">{{ post.title }}</a>
+<link rel="stylesheet" href="{{ url_for('static', path='style.css').path }}">
+```
+
+Without `.path`, `url_for` returns `http://testserver/...`. The link check reports that, and it reports any local link without the prefix.
+
+| Deployment | `--base-path` |
+|---|---|
+| User or org Pages site (`<user>.github.io`), or a custom domain | none |
+| Project Pages site (`<user>.github.io/<repo>/`) | `/<repo>` (in Actions: the `base_path` output of `actions/configure-pages`) |
+| Any host, site in a subfolder | `/<subfolder>` |
+| Frozen pages plus a live app on one origin | the same value as the live app's `--root-path` |
+
+If the app sets `FastAPI(root_path=...)` itself, FastAPI applies it to every request, so it is used when `--base-path` is not given and cannot be turned off; giving both with different values is an error. Prefer `uvicorn --root-path` for a live app, so that the prefix stays a deployment setting.
+
+The links are not relative (`../b/`), because a link inside an HTMX fragment resolves against the page's URL, not the fragment's.
+
+To preview a subpath build locally, write it into a folder named like the prefix:
+
+```bash
+fastapi-freeze myapp.main:app -o preview/my-repo --base-path /my-repo
+python -m http.server 8080 -d preview   # open http://localhost:8080/my-repo/
+```
+
 ### CDN + origin fallback
 
 The frozen URLs are the app's own URLs, so a fallback is ordinary path routing:
