@@ -4,10 +4,12 @@ Pre-render a finite FastAPI+HTMX app into a static site. Like [Frozen-Flask](htt
 
 ## Install
 
+fastapi-freeze is not on PyPI yet. Install it from GitHub:
+
 ```bash
-uv add fastapi-freeze
+uv add git+https://github.com/listfold/fastapi-freeze
 # or
-pip install fastapi-freeze
+pip install git+https://github.com/listfold/fastapi-freeze
 ```
 
 ## Quickstart
