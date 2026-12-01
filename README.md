@@ -12,11 +12,11 @@ To understand `fastapi-freeze`, imagine making all possible valid HTTP requests 
 
 Now you no longer need to do any computation to produce a valid response to a `GET` request, rather the system simply returns the HTML from the directory of static files.
 
-With [HTMX](https://htmx.org/) we are not confined to monolithic HTML pages either, rather static pages can be dynamically (on the client) composed (swapped in and out as app state changes) from static HTML fragments. For example [paretoparty.com](https://paretoparty.com) is a frozen fastapi app.
-
-Furthermore, with an exhaustive catalog of HTML fragments, "serving" your site becomes a matter of putting all those fragments in object storage/browser-storage/wherever rather than hosting a long running server process. Or if you're a fan of hybrid vigor, a bit of both... (~~wait, isn't that a cache...~~ that's enough from you, *ed.*).
+Furthermore, with an exhaustive catalog of HTML fragments, "serving" your site becomes a matter of putting all those fragments in object storage/browser-storage/wherever rather than hosting a long running server process.
 
 For example, take a look at [the example blog](https://listfold.github.io/fastapi-freeze/): a FastAPI + HTMX app in [`examples/blog`](examples/blog/), frozen and published on GitHub Pages.
+
+With [HTMX](https://htmx.org/) we are not confined to monolithic HTML pages either, rather pages can be dynamically (on the client) composed from static HTML fragments that are swapped in and out of the DOM as app state changes. For example [paretoparty.com](https://paretoparty.com) is a frozen fastapi app with rich data visualizations and dynamic behavior.
 
 ### OK, what do I need to do to make my app compatible?
 
