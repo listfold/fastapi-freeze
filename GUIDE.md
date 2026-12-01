@@ -22,7 +22,7 @@ User clicks control
   → UI updates (chart reloads, table re-renders)
 ```
 
-Every possible state is pre-rendered at build time. For Pareto Party that is 314 HTML files (a 5 MB `dist/` with its assets), and they sit on a static host. **Fragments are fetched on demand** — each user interaction is one HTTP request to a static file. Only the states the user actually visits get downloaded, not all of them upfront. The initial `index.html` arrives with the default fragments already inlined (Jinja2 includes them at build time), so the first render needs no additional requests.
+Every possible state is pre-rendered at build time. For Pareto Party that is 35 HTML files (a 4 MB `dist/` with its assets), and they sit on a static host. **Fragments are fetched on demand** — each user interaction is one HTTP request to a static file. Only the states the user actually visits get downloaded, not all of them upfront. The initial `index.html` arrives with the default fragments already inlined (Jinja2 includes them at build time), so the first render needs no additional requests.
 
 No Python server, no database, no backend process. The static host serves pre-rendered files, and its ordinary path lookup is the only "routing". The frozen URLs are the app's own URLs, so any HTTP client can fetch them, not only HTMX.
 
@@ -143,8 +143,6 @@ fastapi-freeze finds the decorator by itself, so the CLI needs no flag. Generato
 
 **Alternative: dynamic Enum.** If data is available at import time (CSV, SQLite), build a dynamic `Enum` at module level. It appears in the OpenAPI schema and fastapi-freeze enumerates it automatically. Prefer `@freeze_values` when the data needs lifespan startup.
 
-**How pareto uses it:** Individual rows are served by `GET /iphones/viz/row/<slug>/` (and the same for `/macbooks`). `@freeze_values` reads the slugs from the database at freeze time. This produces 93 iPhone and 186 MacBook files, each a single `<tr>` fragment. See [examples/paretoparty.md](examples/paretoparty.md).
-
 ### 4. Stateless, side-effect-free GET routes
 
 Every frozen route must be a **pure function of its path parameters**. Same params, same response, every time, with no side effects.
@@ -251,7 +249,7 @@ GitHub Pages       CDN + origin server       Traditional deployment
                    Dynamic for user input
 ```
 
-**Pareto Party sits at "fully static"** — every interactive state is a finite combination of bools and literals, plus row slugs listed by `@freeze_values`. 314 HTML files cover the entire app.
+**Pareto Party sits at "fully static"** — every interactive state is a finite combination of bools and literals. 35 HTML files cover the entire app.
 
 **A dashboard with search** would be hybrid — the visualization freezes (finite filter combos), but the search stays dynamic (infinite `q: str`). Deploy behind a CDN with origin fallback: frozen routes served from static files, search requests proxied to the FastAPI server.
 

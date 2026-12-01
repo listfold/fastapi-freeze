@@ -231,7 +231,7 @@ location @app {
 
 ## Examples
 
-- [Pareto Party](examples/paretoparty.md): a site with two product lines, written as 314 static HTML files.
+- [Pareto Party](examples/paretoparty.md): a site with two product lines, written as 35 static HTML files.
 
 ## Guide
 
