@@ -18,9 +18,12 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: read  # configure-pages reads the site settings
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.4.0  # no major tag is published
       # Fails until Pages is enabled, so pull requests skip it
       - id: pages
         if: github.event_name != 'pull_request'
