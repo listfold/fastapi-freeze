@@ -4,7 +4,9 @@
 
 Now you can use your favorite full-stack framework as a static site generator.
 
-By reading the finite values from the OpenAPI types (Literal, Enum, bool, bounded int) that [pydantic](https://pydantic.dev/docs/validation/latest/get-started/) produces we can generate a static exhaustive set of HTML responses, instead of crawling or listing them by hand (though we can do that too).
+Because FastAPI, through [Pydantic](https://pydantic.dev/docs/validation/latest/get-started/), records each route handler's parameter types (`Literal`, `Enum`, `bool`, an `int` bounded with `ge` and `le`) as a finite set of values in the OpenAPI schema (see [Supported types](#supported-types)).
+
+fastapi-freeze takes the Cartesian product of those sets for each route, so it can render the complete, finite set of HTML responses ahead of time, instead of crawling for URLs or listing them by hand. Where a type cannot give a finite set, the data can: a route `/posts/{title}/` takes `title: str`, which allows endless values, but only the titles in your data have a page. Mark the route with `@freeze_values` and a function that lists those titles at build time (see [URL generators](#url-generators-data-driven-parameters)).
 
 ### Wait isn't this just a cache?
 
@@ -31,7 +33,7 @@ There are some details in that earlier answer that need some explaining and will
 
 - Responses from the API must be finite. `fastapi-freeze` won't work if there are a lot of dynamically generated HTML fragments flying around (more than about 20,000 in total, the default `max_files` limit, which you can raise), so if you're making a spreadsheet app this isn't a good fit.
   - With diligent constraining of the types in the data models of your app you can get a finite OpenAPI spec (think preferring `enum` over `str`). See [Supported types](#supported-types).
-  - Where that way of thinking isn't possible (like maybe you really need the title of your blog posts in the path of the 'get-blog-post' route) fastapi-freeze supports a `@freeze_values` decorator. [URL generators](#url-generators-database-driven-parameters) explains this more fully.
+  - Where that way of thinking isn't possible (like maybe you really need the title of your blog posts in the path of the 'get-blog-post' route) fastapi-freeze supports a `@freeze_values` decorator. [URL generators](#url-generators-data-driven-parameters) explains this more fully.
     - Conceptually, for a route whose path parameter could take infinitely many values (e.g. a `str`):
       1. You write a function that lists every value for which data exists, usually with a `SELECT` over the database.
       2. It returns an iterable of dicts, one dict of path parameters for each URL to freeze.
@@ -92,7 +94,7 @@ Declare each route with a trailing slash (`/items/{color}/`). A static host serv
 
 These are path parameters, e.g. `@app.get("/widget/{color}/{enabled}/")`. Any other type (`str`, `float`, unbounded `int`) is considered infinite, unless the route has `@freeze_values`. Values must use only letters, digits, `_`, `.` and `-`.
 
-## URL generators (database-driven parameters)
+## URL generators (data-driven parameters)
 
 When a path parameter's values come from data (e.g. post slugs), its type is `str`, so OpenAPI cannot list the values and the route is skipped as infinite. A URL generator lists them instead. Mark the route with `@freeze_values`. This is the post route of the [example blog](examples/blog/main.py):
 
