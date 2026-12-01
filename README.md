@@ -22,9 +22,9 @@ For example take a look at [paretoparty.com](https://paretoparty.com), it's buil
 
 There are some details in that earlier answer that need some explaining and will help guide how you factor a FastAPI codebase to be "freezeable".
 
-- One is we're assuming you have a [REST](https://htmx.org/essays/rest-explained/) API (in the truest sense - one that responds with HTML) Furthermore we generally assume you're using [HTMX](https://htmx.org/) to manage those HTML fragments on the client side, although it isn't a fixed requirement.
+- We're assuming you have a [REST](https://htmx.org/essays/rest-explained/) API (in the truest sense - one that responds with HTML) Furthermore we generally assume you're using [HTMX](https://htmx.org/) to manage those HTML fragments on the client side, although it isn't a fixed requirement.
   
-- Two is we're assuming responses from the API are finite... what it means here is... this won't work if there are a lot (more than say 20,000) of dynamically generated HTML fragments flying around, so if you're making a spreadsheet app this isn't a good fit.
+- We're assuming responses from the API are finite... what it means here is... this won't work if there are a lot (more than say 20,000) of dynamically generated HTML fragments flying around, so if you're making a spreadsheet app this isn't a good fit.
   - With diligent constraining of the types in the data models of your app you can get a finite OpenAPI spec (think preferring `enum` over `str`). [Supported types](#supported-types).
   - Where that way of thinking isn't possible (like maybe you really need the title of your blog posts to be used as the request param for the 'get-blog-post' route) fastapi-freeze supports a `@freeze_values` decorator. [URL Generators](url-generators) explains this more fully.
     - Conceptually, what you are doing here is:
@@ -33,7 +33,9 @@ There are some details in that earlier answer that need some explaining and will
          - usually by literally making a `SELECT_ALL` against the database and returning an iterable - i.e. finite dict of params
       3. So that fastapi-freeze can generate the matching HTML for each element in the finite dict.
  
-- Third, because JSON can be in-lined in HTML, you can always also 'eject' in the sense of moving the rendering of some more data-intensive views onto the client.
+- Note, JSON can be in-lined in HTML, you can always also 'eject' in the sense of moving the rendering of some more data-intensive views onto the client.
+
+- Note, exclusively `GET` HTTP requests are eligible for freezing.
 
 ## Install
 
